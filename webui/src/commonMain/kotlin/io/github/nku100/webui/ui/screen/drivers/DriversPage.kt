@@ -65,8 +65,9 @@ import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.platform.PackageInfo
 import io.github.nku100.webui.ui.component.OverlayBackHandler
 import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
+import io.github.nku100.webui.ui.util.rememberGlassTopAppBarBandBrush
 import io.github.nku100.webui.ui.util.topBarDefaultWindowInsetsPadding
-import io.github.nku100.webui.ui.util.topBarModifier
+import io.github.nku100.webui.ui.util.topBarInsetsPadding
 import io.github.nku100.webui.ui.theme.LocalReleaseCardSurface
 import kotlin.time.Instant
 import org.jetbrains.compose.resources.stringResource
@@ -83,11 +84,13 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Delete
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
@@ -137,17 +140,24 @@ fun DriversPage(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                modifier = Modifier.topBarModifier(blurBackdrop),
-                color = if (enableBlur) Color.Transparent else colorScheme.surface,
+            GlassTopAppBar(
                 title = stringResource(Res.string.drivers_title),
-                navigationIcon = {
-                    IconButton(modifier = Modifier.padding(start = 16.dp), onClick = onBack) {
-                        Icon(MiuixIcons.Back, tint = colorScheme.onSurface, contentDescription = stringResource(Res.string.back))
-                    }
-                },
+                contentModifier = Modifier.topBarInsetsPadding(),
+                backdrop = blurBackdrop,
+                bandBrush = rememberGlassTopAppBarBandBrush(blurBackdrop),
+                progressiveBlur = enableBlur,
                 scrollBehavior = scrollBehavior,
                 defaultWindowInsetsPadding = topBarDefaultWindowInsetsPadding,
+                navigationIcon = {
+                    GlassIconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = MiuixIcons.Symbol.ChevronBackward.toImageVector(),
+                            modifier = Modifier.size(28.dp),
+                            tint = colorScheme.onSurface,
+                            contentDescription = stringResource(Res.string.back),
+                        )
+                    }
+                },
             )
         },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
@@ -344,7 +354,7 @@ fun DriversPage(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.error),
                             border = BorderStroke(1.dp, colorScheme.error),
                         ) {
-                            Icon(MiuixIcons.Delete, modifier = Modifier.size(20.dp), tint = colorScheme.error, contentDescription = null)
+                            Icon(MiuixIcons.Symbol.Delete.toImageVector(), modifier = Modifier.size(20.dp), tint = colorScheme.error, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(Res.string.delete_driver), style = MiuixTheme.textStyles.body2, color = colorScheme.error)
                         }
@@ -737,7 +747,7 @@ private fun RepositorySourceItem(
             }
             IconButton(onClick = onDelete, enabled = isEnabled, minWidth = 42.dp, minHeight = 42.dp, cornerRadius = 21.dp) {
                 Icon(
-                    MiuixIcons.Delete,
+                    MiuixIcons.Symbol.Delete.toImageVector(),
                     modifier = Modifier.size(20.dp),
                     tint = colorScheme.error,
                     contentDescription = stringResource(Res.string.driver_delete_repository_accessibility),
