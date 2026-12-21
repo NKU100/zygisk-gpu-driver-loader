@@ -63,6 +63,7 @@ import io.github.nku100.webui.data.DriverReleaseAsset
 import io.github.nku100.webui.data.DriverSources
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.platform.PackageInfo
+import io.github.nku100.webui.ui.component.OverlayBackHandler
 import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
 import io.github.nku100.webui.ui.util.topBarDefaultWindowInsetsPadding
 import io.github.nku100.webui.ui.util.topBarModifier
@@ -322,6 +323,7 @@ fun DriversPage(
                     show = true,
                     onDismissRequest = { selectedDriverId = null },
                 ) {
+                    OverlayBackHandler { selectedDriverId = null }
                     Column(modifier = Modifier.fillMaxWidth()) {
                         DetailLine(stringResource(Res.string.driver_library), driver.libraryName)
                         DetailLine(stringResource(Res.string.driver_abi), driver.abi)
@@ -358,6 +360,7 @@ fun DriversPage(
                     show = true,
                     onDismissRequest = { confirmDeleteId = null },
                 ) {
+                    OverlayBackHandler { confirmDeleteId = null }
                     Column {
                         Text(
                             when {
@@ -411,6 +414,10 @@ fun DriversPage(
                     show = true,
                     onDismissRequest = { showDefaultRepositoriesDialog = false; onClearSourceError() },
                 ) {
+                    OverlayBackHandler {
+                        showDefaultRepositoriesDialog = false
+                        onClearSourceError()
+                    }
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(Res.string.driver_confirm_add_defaults_summary))
                         state.sourceActionError?.let { error ->
@@ -452,6 +459,10 @@ fun DriversPage(
                     show = true,
                     onDismissRequest = { showAddRepositoryDialog = false; onClearSourceError() },
                 ) {
+                    OverlayBackHandler {
+                        showAddRepositoryDialog = false
+                        onClearSourceError()
+                    }
                     Column(modifier = Modifier.fillMaxWidth()) {
                         MiuixTextField(
                             value = addRepositoryInput,
@@ -500,6 +511,10 @@ fun DriversPage(
                     show = true,
                     onDismissRequest = { confirmDeleteRepository = null; onClearSourceError() },
                 ) {
+                    OverlayBackHandler {
+                        confirmDeleteRepository = null
+                        onClearSourceError()
+                    }
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(Res.string.driver_confirm_delete_repository_summary))
                         Spacer(Modifier.height(12.dp))
@@ -543,6 +558,11 @@ fun DriversPage(
                         }
                     },
                 ) {
+                    OverlayBackHandler {
+                        if (!download.isImporting) {
+                            if (download.error == null) onCancelDownload() else onDismissDownload()
+                        }
+                    }
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(download.asset.name, fontSize = 13.sp)
                         Spacer(Modifier.height(12.dp))
