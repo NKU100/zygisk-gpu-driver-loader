@@ -45,11 +45,12 @@ fun AppTheme(
         ThemeMode.DARK -> true
     }
 
+    val hostSeedColor = if (enableMonet) rememberHostThemeSeedColor() else null
     val defaultDarkColors = darkColorScheme()
     val controller = ThemeController(
         colorSchemeMode = resolveColorSchemeMode(isDark, enableMonet),
         darkColors = darkColorScheme(surfaceContainerHigh = defaultDarkColors.surfaceContainerHighest),
-        keyColor = rememberHostThemeSeedColor().takeIf { enableMonet },
+        keyColor = hostSeedColor,
         isDark = isDark,
     )
     val density = LocalDensity.current
