@@ -17,6 +17,7 @@ env:
   TEMPLATE_REPOSITORY: https://github.com/NKU100/zygisk-module-webui-template.git
   TEMPLATE_REF: master
   TEMPLATE_SYNC_BRANCH: chore/template-sync
+  TEMPLATE_PRESERVE_PATHS: README.md
 
 jobs:
   sync:
