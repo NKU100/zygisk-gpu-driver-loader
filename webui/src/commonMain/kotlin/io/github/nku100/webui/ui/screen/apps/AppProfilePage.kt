@@ -51,6 +51,8 @@ import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import io.github.nku100.webui.ui.component.EditableTextPreference
+import io.github.nku100.webui.ui.component.OverlayBackHandler
+import io.github.nku100.webui.ui.component.TrackOverlayBackDepth
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.MoreCircle
@@ -107,6 +109,9 @@ fun AppProfilePage(
                 },
                 actions = {
                     val showPopup = remember { mutableStateOf(false) }
+                    OverlayBackHandler(enabled = showPopup.value) {
+                        showPopup.value = false
+                    }
                     OverlayListPopup(
                         show = showPopup.value,
                         popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
@@ -230,11 +235,14 @@ fun AppProfilePage(
                         state.drivers.map { it.name }
                     val ids = listOf("") + (if (missingDriver) listOf(settings.driverId) else emptyList()) +
                         state.drivers.map { it.driverId }
+                    val expanded = remember { mutableStateOf(false) }
+                    TrackOverlayBackDepth(expanded.value)
                     OverlayDropdownPreference(
                         title = stringResource(Res.string.gpu_driver),
                         summary = stringResource(Res.string.gpu_driver_summary),
                         items = options,
                         selectedIndex = ids.indexOf(settings.driverId).coerceAtLeast(0),
+                        onExpandedChange = { expanded.value = it },
                         onSelectedIndexChange = { index ->
                             actions.onSelectDriver(ids[index])
                         },

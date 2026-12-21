@@ -49,11 +49,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import io.github.nku100.webui.data.DriverPathError
 import io.github.nku100.webui.data.DriverPathEntry
+import io.github.nku100.webui.ui.component.OverlayBackHandler
 import org.jetbrains.compose.resources.stringResource
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -102,14 +100,11 @@ internal fun DriverZipPickerDialog(
         show = true,
         onDismissRequest = onCancel,
     ) {
-        val navigationEventState = rememberNavigationEventState(NavigationEventInfo.None)
-        NavigationBackHandler(
-            state = navigationEventState,
-            isBackEnabled = !picker.isLoading && !state.isBusy,
-            onBackCompleted = {
+        OverlayBackHandler(backDepth = picker.breadcrumbPaths().size) {
+            if (!picker.isLoading && !state.isBusy) {
                 picker.parentPath()?.let(browseDirectory) ?: onCancel()
-            },
-        )
+            }
+        }
 
         Column(Modifier.fillMaxWidth().widthIn(max = 520.dp).heightIn(min = 220.dp, max = 600.dp)) {
             BreadcrumbHeader(picker, browseDirectory, onCancel)
