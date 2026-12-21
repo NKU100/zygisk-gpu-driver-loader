@@ -47,7 +47,7 @@ dependency.so        # 可选，文件名由驱动包决定
 ## 安装与配置
 
 1. 在 KernelSU 或 Magisk 管理器安装模块 ZIP，然后重启设备。覆盖安装也需要重启，才能切换已注入的原生代码。
-2. 从 KernelSU 模块页面打开 WebUI；Magisk 用户可使用 KsuWebUIStandalone，或自行构建配置 APK `io.github.nku100.gpudriver`。给界面宿主授予 root 权限。
+2. KernelSU 用户从模块页面打开 WebUI，需要 KernelSU v3.3.2 或更高版本及其 `ksu.pm()` v1、`ksu.io()` v1 接口。Magisk 用户使用自行构建的配置 APK `io.github.nku100.gpudriver`，并给配置应用授予 root 权限。
 3. 打开“设置 → GPU 驱动 → 导入驱动 ZIP”。APK 和 WebUI 使用同一个本地文件浏览器；进入文件所在目录，选中 ZIP 并确认导入。当前不提供系统文件选择器或云盘来源。
 4. 在“应用”页面打开目标应用，启用该应用的模块作用开关，在驱动选择中选中导入的驱动，并确保模块总开关开启。
 5. 重启目标应用。选择变化不会替换已运行进程中的驱动；选择也适用于同包其他进程，例如 `:remote`。
