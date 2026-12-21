@@ -561,8 +561,7 @@ object DriverRepository {
             try {
                 val configPath = ConfigRepository.configPath
                 val configResult = checked("if [ -f ${quote(configPath)} ]; then cat ${quote(configPath)}; fi", execute)
-                val config = if (configResult.stdout.isBlank()) ModuleConfig() else
-                    json.decodeFromString<ModuleConfig>(configResult.stdout)
+                val config = ConfigRepository.decode(configResult.stdout)
                 val boundPackageNames = config.packageSettings
                     .filterValues { it.driverId == driverId }
                     .keys

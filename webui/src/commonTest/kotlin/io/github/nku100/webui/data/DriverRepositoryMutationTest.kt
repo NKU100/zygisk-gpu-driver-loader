@@ -290,6 +290,32 @@ class DriverRepositoryMutationTest {
     }
 
     @Test
+    fun resetBindingsNormalizesDuplicateTargetPackagesInReturnedAndSavedConfig() {
+        val shell = InMemoryRootShell()
+        val imported = assertIs<DriverImportResult.Accepted>(completed { publish(shell, 'a', 1L) })
+        val original = ModuleConfig(
+            targetPackages = listOf("example.active", "example.other", "example.active"),
+            packageSettings = mapOf(
+                "example.active" to PackageSettings(driverId = imported.driver.driverId, note = "keep"),
+            ),
+        )
+        shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(original).encodeToByteArray()
+
+        val outcome = completed {
+            DriverRepository.deleteStoredAndResetBindings(imported.driver.driverId, shell::exec)
+        }
+
+        val expected = original.copy(
+            targetPackages = listOf("example.active", "example.other"),
+            packageSettings = mapOf("example.active" to PackageSettings(note = "keep")),
+        )
+        assertEquals(DriverDeleteResult.DELETED, outcome.result)
+        assertEquals(expected, outcome.updatedConfig)
+        assertEquals(expected, Json.decodeFromString<ModuleConfig>(shell.text(ModuleInfo.CONFIG_PATH)))
+        assertTrue(shell.index().isEmpty())
+    }
+
+    @Test
     fun failedConfigWriteAbortsDeleteAndKeepsBindings() {
         val shell = InMemoryRootShell()
         val imported = assertIs<DriverImportResult.Accepted>(completed { publish(shell, 'a', 1L) })

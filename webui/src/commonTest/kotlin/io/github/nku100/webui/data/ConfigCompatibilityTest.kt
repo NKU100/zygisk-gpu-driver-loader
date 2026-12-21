@@ -46,4 +46,42 @@ class ConfigCompatibilityTest {
         }
         assertEquals(expected, ConfigRepository.decode(saved))
     }
+
+    @Test
+    fun duplicateTargetPackagesAreNormalizedWithoutLosingDriverConfig() {
+        val legacy = """
+            {
+              "targetPackages": [
+                "de.saschawillems.vulkancapsviewer",
+                "com.futuremark.dmandroid.application",
+                "flar2.devcheck",
+                "flar2.devcheck",
+                "flar2.devcheck",
+                "flar2.devcheck"
+              ],
+              "driverRepositories": ["example/drivers"],
+              "packageSettings": {
+                "flar2.devcheck": {
+                  "driverId": "driver-a",
+                  "note": "保留备注"
+                }
+              }
+            }
+        """.trimIndent()
+        val expected = ModuleConfig(
+            targetPackages = listOf(
+                "de.saschawillems.vulkancapsviewer",
+                "com.futuremark.dmandroid.application",
+                "flar2.devcheck",
+            ),
+            driverRepositories = listOf("example/drivers"),
+            packageSettings = mapOf(
+                "flar2.devcheck" to PackageSettings(driverId = "driver-a", note = "保留备注"),
+            ),
+        )
+
+        val decoded = ConfigRepository.decode(legacy)
+        assertEquals(expected, decoded)
+        assertEquals(expected, ConfigRepository.decode(ConfigRepository.encode(decoded)))
+    }
 }
