@@ -8,6 +8,7 @@
 
 - Android 9 或更新版本、Qualcomm Adreno GPU、64 位 ARM 目标应用。
 - Magisk 或 KernelSU，并启用可用的 Zygisk 实现。KernelSU 需要另外安装 Zygisk 实现。
+- KernelSU 内嵌 WebUI 需要 KernelSU v3.3.2 或更高版本，并提供 `ksu.pm()` v1 与 `ksu.io()` v1。
 - 目标应用通过系统 Vulkan loader 加载驱动。OpenGL ES、32 位应用和非 Adreno GPU 不在自定义驱动加载范围内。
 - 选择与设备 GPU 和 Android 版本匹配的 AdrenoTools 驱动 ZIP。
 
@@ -16,7 +17,7 @@
 ## 安装与使用
 
 1. 从 [Releases](https://github.com/NKU100/zygisk-gpu-driver-loader/releases) 获取模块 ZIP，在 root 管理器中安装并重启设备。标记为 Pre-release 的版本属于测试构建。
-2. KernelSU 用户从模块页面打开 WebUI。Magisk 用户可通过 [KsuWebUIStandalone](https://github.com/NKU100/KsuWebUIStandalone) 打开模块 WebUI，或使用[自行构建的配置 APK](docs/development.md)；为配置应用或 WebUI 宿主授予 root 权限。
+2. KernelSU 用户从模块页面打开 WebUI。Magisk 用户使用[自行构建的配置 APK](docs/development.md) `io.github.nku100.gpudriver`，并为配置应用授予 root 权限。
 3. 打开“设置 → GPU 驱动”，从在线仓库下载并导入驱动，或导入本地驱动 ZIP。
 4. 在“应用”页面启用目标应用，选择导入的驱动，并确认模块总开关已开启。
 5. 重启目标应用，结合模块日志与实际渲染结果确认效果。

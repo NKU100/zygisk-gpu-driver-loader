@@ -4,6 +4,7 @@ appiconloader = "1.5.0"
 kotlin = "2.5.0"
 compose-multiplatform = "1.13.0"
 kotlinx-serialization = "1.13.0"
+kotlinx-coroutines = "1.9.0"
 activity-compose = "1.13.1"
 miuix = "0.9.4"
 navigation-event = "1.2.0"
@@ -12,6 +13,7 @@ lifecycle = "2.11.0"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
 # Android-specific artifacts (used in androidMain only) — removed in 0.9.x, use KMP artifacts directly
 # KMP main artifacts (Gradle auto-resolves to correct platform variant)

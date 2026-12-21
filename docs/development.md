@@ -38,7 +38,7 @@ sh scripts/test-native.sh
 ./gradlew :webui:wasmJsBrowserTest
 ```
 
-浏览器测试需要可用的 Chrome 或通过 `CHROME_BIN` 指定兼容浏览器。普通浏览器预览使用示例数据，不能证明 root 桥接或驱动加载有效。
+wasmJs 测试需要可用的 Chrome，或通过 `CHROME_BIN` 指定兼容浏览器。浏览器不提供普通预览模式，也不能证明 root 桥接或驱动加载有效。
 
 模块 ZIP 的安装脚本可在主机验证：
 
