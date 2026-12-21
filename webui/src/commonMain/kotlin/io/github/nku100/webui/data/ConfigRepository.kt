@@ -16,7 +16,10 @@ object ConfigRepository {
     var configPath: String = ModuleInfo.CONFIG_PATH
 
     internal fun decode(content: String): ModuleConfig =
-        if (content.isBlank()) ModuleConfig() else json.decodeFromString(content)
+        (if (content.isBlank()) ModuleConfig() else json.decodeFromString(content)).withNormalizedTargetPackages()
+
+    internal fun encode(config: ModuleConfig): String =
+        json.encodeToString(ModuleConfig.serializer(), config.withNormalizedTargetPackages())
 
     suspend fun load(): ModuleConfig {
         return try {
@@ -45,7 +48,7 @@ object ConfigRepository {
         }
         try {
             checked(": > ${quote(temporary)}")
-            val bytes = json.encodeToString(ModuleConfig.serializer(), config).encodeToByteArray()
+            val bytes = encode(config).encodeToByteArray()
             var offset = 0
             RootFileTransfer.transfer(
                 read = { buffer ->
