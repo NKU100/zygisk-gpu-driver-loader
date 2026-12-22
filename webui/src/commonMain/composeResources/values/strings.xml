@@ -72,8 +72,6 @@
     <string name="import_driver_summary">Select a local AdrenoTools ZIP</string>
     <string name="driver_picker_title">Choose a driver ZIP</string>
     <string name="driver_picker_storage_root">Internal storage</string>
-    <string name="driver_picker_folder">Folder</string>
-    <string name="driver_picker_zip">ZIP file</string>
     <string name="driver_picker_empty">No folders or ZIP files here</string>
     <string name="driver_picker_access_denied">Can't access this directory</string>
     <string name="driver_picker_invalid_path">This directory is outside shared storage</string>
@@ -83,7 +81,6 @@
     <string name="driver_picker_folder_accessibility">%1$s, folder</string>
     <string name="driver_picker_zip_accessibility">%1$s, ZIP file</string>
     <string name="driver_picker_selected_accessibility">%1$s, selected ZIP file</string>
-    <string name="driver_preview_unavailable">Import requires the module\'s root bridge</string>
     <string name="driver_working">Working…</string>
     <string name="driver_import_success">Driver ready: %1$s</string>
     <string name="installed_drivers">Installed drivers</string>
@@ -145,7 +142,6 @@
     <string name="root_list_failed">Unable to load applications through root</string>
     <string name="root_retry_hint">Allow root access in your root manager, then tap to retry. If already allowed, check the root shell can query packages.</string>
     <string name="driver_online_repositories">Online repositories</string>
-    <string name="driver_online_repositories_summary">Browse GitHub releases and install driver ZIPs</string>
     <string name="driver_add_default_repositories">Add defaults</string>
     <string name="driver_add_repository">Add repository</string>
     <string name="driver_confirm_add_defaults">Add the default repositories?</string>
@@ -158,7 +154,6 @@
     <string name="driver_confirm_delete_repository">Remove repository?</string>
     <string name="driver_confirm_delete_repository_summary">This source will be removed from the list. Installed drivers will not be affected.</string>
     <string name="driver_remove_repository">Remove repository</string>
-    <string name="driver_releases_count">Releases · %1$d</string>
     <string name="driver_release_loading">Loading releases…</string>
     <string name="driver_release_load_failed">Could not load releases.</string>
     <string name="driver_release_empty">No releases with supported ZIP files were found.</string>
@@ -166,9 +161,7 @@
     <string name="driver_repository_retry_hint">Load failed · tap to retry</string>
     <string name="driver_repository_no_downloads">No downloadable ZIPs</string>
     <string name="driver_repository_zip_count">ZIP × %1$d</string>
-    <string name="driver_release_stable">Stable</string>
     <string name="driver_release_prerelease">Pre-release</string>
-    <string name="driver_release_assets_count">Assets · %1$d</string>
     <string name="driver_release_expand">Expand</string>
     <string name="driver_release_collapse">Collapse</string>
     <string name="driver_download_install">Download and install</string>
@@ -178,7 +171,6 @@
     <string name="driver_download_cancel">Cancel download</string>
     <string name="driver_download_close">Close</string>
     <string name="driver_download_failed">The driver ZIP could not be downloaded.</string>
-    <string name="driver_download_asset_info">ZIP · %1$s · %2$d downloads</string>
     <string name="driver_delete_repository_accessibility">Remove repository</string>
     <string name="dynamic_colors">Dynamic Colors</string>
     <string name="dynamic_colors_summary">Use system colors; turn off for the default Miuix palette</string>

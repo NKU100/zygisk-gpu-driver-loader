@@ -246,9 +246,8 @@ fun DriversPage(
                     Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth()) {
                         ArrowPreference(
                             title = stringResource(Res.string.import_driver_zip),
-                            summary = if (state.canImport) stringResource(Res.string.import_driver_summary)
-                                else stringResource(Res.string.driver_preview_unavailable),
-                            onClick = { if (state.canImport && !state.isBusy) onOpenZipPicker() },
+                            summary = stringResource(Res.string.import_driver_summary),
+                            onClick = { if (!state.isBusy) onOpenZipPicker() },
                         )
                     }
                 }
