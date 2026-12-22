@@ -133,6 +133,7 @@
 
     <!-- Search and shared actions -->
     <string name="cancel">取消</string>
+    <string name="add">添加</string>
     <string name="save">保存</string>
     <string name="search">搜索</string>
     <string name="clear">清除</string>

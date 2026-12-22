@@ -11,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
@@ -84,7 +83,6 @@ import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -184,16 +182,18 @@ fun DriversPage(
                 item { SmallTitle(text = stringResource(Res.string.driver_online_repositories)) }
                 item {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        DriverPrimaryButton(
+                        DriverTextActionButton(
                             text = stringResource(Res.string.driver_add_default_repositories),
+                            modifier = Modifier.weight(1f),
                             enabled = !sourceActionBusy && !state.isBusy,
                             onClick = { showDefaultRepositoriesDialog = true; onClearSourceError() },
                         )
-                        DriverTextActionButton(
+                        DriverPrimaryButton(
                             text = stringResource(Res.string.driver_add_repository),
+                            modifier = Modifier.weight(1f),
                             enabled = !sourceActionBusy && !state.isBusy,
                             onClick = { addRepositoryInput = ""; showAddRepositoryDialog = true; onClearSourceError() },
                         )
@@ -418,17 +418,19 @@ fun DriversPage(
                             Text(sourceActionErrorText(error), color = colorScheme.error, modifier = Modifier.padding(top = 8.dp), fontSize = 12.sp)
                         }
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             DriverTextActionButton(
                                 text = stringResource(Res.string.cancel),
+                                modifier = Modifier.weight(1f),
                                 onClick = { showDefaultRepositoriesDialog = false },
                                 enabled = !sourceActionBusy,
                             )
                             DriverPrimaryButton(
-                                text = stringResource(Res.string.driver_add_default_repositories),
+                                text = stringResource(Res.string.add),
+                                modifier = Modifier.weight(1f),
                                 enabled = !sourceActionBusy,
                                 onClick = {
                                     scope.launch {
@@ -469,17 +471,19 @@ fun DriversPage(
                             Text(sourceActionErrorText(error), color = colorScheme.error, modifier = Modifier.padding(top = 6.dp), fontSize = 12.sp)
                         }
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             DriverTextActionButton(
                                 text = stringResource(Res.string.cancel),
+                                modifier = Modifier.weight(1f),
                                 onClick = { showAddRepositoryDialog = false; onClearSourceError() },
                                 enabled = !sourceActionBusy,
                             )
                             DriverPrimaryButton(
                                 text = stringResource(Res.string.driver_add_repository),
+                                modifier = Modifier.weight(1f),
                                 enabled = !sourceActionBusy,
                                 onClick = {
                                     scope.launch {
@@ -619,18 +623,13 @@ internal fun DriverPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    MiuixButton(
+    MiuixTextButton(
+        text = text,
         modifier = modifier,
         onClick = onClick,
         enabled = enabled,
-        cornerRadius = 18.dp,
-        minWidth = 48.dp,
-        minHeight = 38.dp,
-        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        colors = MiuixButtonDefaults.buttonColorsPrimary(),
-    ) {
-        Text(text, fontSize = 15.sp, lineHeight = 20.sp)
-    }
+        colors = MiuixButtonDefaults.textButtonColorsPrimary(),
+    )
 }
 
 @Composable
@@ -646,11 +645,6 @@ internal fun DriverTextActionButton(
         modifier = modifier,
         onClick = onClick,
         enabled = enabled,
-        cornerRadius = 18.dp,
-        minWidth = 48.dp,
-        minHeight = 38.dp,
-        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        textStyle = MiuixTheme.textStyles.body2.copy(lineHeight = 18.sp),
         colors = if (destructive) {
             MiuixButtonDefaults.textButtonColors(
                 color = colorScheme.errorContainer,
