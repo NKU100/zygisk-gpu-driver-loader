@@ -1,5 +1,10 @@
 package io.github.nku100.webui.ui.screen.drivers
 
+import androidx.compose.animation.CapturedAnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,7 +40,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +49,9 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -68,11 +75,12 @@ import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
 import io.github.nku100.webui.ui.util.rememberGlassTopAppBarBandBrush
 import io.github.nku100.webui.ui.util.topBarDefaultWindowInsetsPadding
 import io.github.nku100.webui.ui.util.topBarInsetsPadding
-import io.github.nku100.webui.ui.theme.LocalReleaseCardSurface
 import kotlin.time.Instant
 import org.jetbrains.compose.resources.stringResource
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
@@ -93,6 +101,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -204,56 +213,31 @@ fun DriversPage(
                     val isExpanded = state.expandedRepository?.let(DriverSources::identity) == repositoryKey
                     val releaseState = state.repositoryReleases[repositoryKey]
                     item(key = "driver-repository-$repositoryKey") {
-                        val repositoryShape = repositoryShape(repositoryIndex, state.repositories.lastIndex)
-                        Surface(
-                            modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 3.dp).fillMaxWidth(),
-                            shape = repositoryShape,
-                            color = colorScheme.surfaceContainer,
+                        Column(
+                            modifier = Modifier.driverGroupSegment(
+                                isFirst = repositoryIndex == 0,
+                                isLast = repositoryIndex == state.repositories.lastIndex,
+                            ),
                         ) {
-                            Column {
-                                RepositorySourceItem(
-                                    repository = repository,
+                            RepositorySourceItem(
+                                repository = repository,
+                                releaseState = releaseState,
+                                isExpanded = isExpanded,
+                                isEnabled = !state.isBusy && !sourceActionBusy,
+                                onToggle = { onToggleRepository(repository) },
+                                onDelete = { confirmDeleteRepository = repository; onClearSourceError() },
+                            )
+                            CapturedAnimatedVisibility(
+                                visible = isExpanded,
+                                enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
+                                exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top),
+                            ) {
+                                DriverRepositoryReleaseList(
                                     releaseState = releaseState,
-                                    isExpanded = isExpanded,
-                                    isEnabled = !state.isBusy && !sourceActionBusy,
-                                    onToggle = { onToggleRepository(repository) },
-                                    onDelete = { confirmDeleteRepository = repository; onClearSourceError() },
+                                    enabled = !state.isBusy,
+                                    onRetry = { onRetryRepository(repository) },
+                                    onDownload = onDownloadAsset,
                                 )
-                                if (isExpanded) {
-                                    when {
-                                        releaseState?.isLoading == true -> LinearProgressIndicator(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                                            color = colorScheme.primary,
-                                            trackColor = colorScheme.surfaceContainerHigh,
-                                        )
-                                        releaseState?.hasError == true -> Column(
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                                        ) {
-                                            Text(stringResource(Res.string.driver_release_load_failed), color = colorScheme.error)
-                                            DriverTextActionButton(
-                                                text = stringResource(Res.string.retry_driver_list),
-                                                onClick = { onRetryRepository(repository) },
-                                            )
-                                        }
-                                        releaseState?.hasLoaded == true && releaseState.releases.isEmpty() -> Text(
-                                            stringResource(Res.string.driver_release_empty),
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                            color = colorScheme.onSurfaceVariantSummary,
-                                        )
-                                        releaseState?.hasLoaded == true -> Column(
-                                            modifier = Modifier.fillMaxWidth().padding(start = 9.dp, end = 9.dp, bottom = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                                        ) {
-                                            releaseState.releases.forEach { release ->
-                                                DriverReleaseCard(
-                                                    release = release,
-                                                    enabled = !state.isBusy,
-                                                    onDownload = onDownloadAsset,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
@@ -314,11 +298,10 @@ fun DriversPage(
                 }
                 items(state.drivers.size) { index ->
                     val driver = state.drivers[index]
-                    val driverShape = repositoryShape(index, state.drivers.lastIndex)
                     DriverListItem(
                         driver = driver,
-                        modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 3.dp).fillMaxWidth(),
-                        shape = driverShape,
+                        isFirst = index == 0,
+                        isLast = index == state.drivers.lastIndex,
                     ) {
                         selectedDriverId = it
                     }
@@ -753,15 +736,94 @@ private fun RepositorySourceItem(
     }
 }
 
-private fun repositoryShape(index: Int, lastIndex: Int): RoundedCornerShape = when {
-    lastIndex == 0 -> RoundedCornerShape(18.dp)
-    index == 0 -> RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 6.dp, bottomStart = 6.dp)
-    index == lastIndex -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomEnd = 18.dp, bottomStart = 18.dp)
-    else -> RoundedCornerShape(6.dp)
+private fun Modifier.cardSegmentSeam(color: Color, overlapBottom: Boolean): Modifier {
+    if (!overlapBottom || color.alpha != 1f) return this
+    return drawBehind {
+        if (size.height == 0f) return@drawBehind
+        // Extend the opaque edge so fractional scaling cannot expose a seam between segments.
+        val bleedTop = (size.height - 2f).coerceAtLeast(0f)
+        drawRect(
+            color = color,
+            topLeft = Offset(0f, bleedTop),
+            size = Size(size.width, size.height - bleedTop + 2f),
+        )
+    }
 }
 
 @Composable
-private fun DriverReleaseCard(
+private fun Modifier.driverGroupSegment(
+    isFirst: Boolean,
+    isLast: Boolean,
+    outerBottomPadding: Dp = 0.dp,
+): Modifier {
+    val color = colorScheme.surfaceContainer
+    val surface = fillMaxWidth()
+        .padding(start = 12.dp, end = 12.dp, bottom = outerBottomPadding)
+        .cardSegmentSeam(color, overlapBottom = !isLast)
+    val cornerRadius = CardDefaults.CornerRadius
+    val topRadius = if (isFirst) cornerRadius else 0.dp
+    val bottomRadius = if (isLast) cornerRadius else 0.dp
+    if (topRadius == 0.dp && bottomRadius == 0.dp) {
+        return surface.background(color)
+    }
+    return surface.squircleSurface(
+        color = color,
+        topStart = topRadius,
+        topEnd = topRadius,
+        bottomEnd = bottomRadius,
+        bottomStart = bottomRadius,
+    )
+}
+
+@Composable
+private fun DriverRepositoryReleaseList(
+    releaseState: DriverRepositoryReleases?,
+    enabled: Boolean,
+    onRetry: () -> Unit,
+    onDownload: (DriverReleaseAsset) -> Unit,
+) {
+    val currentState = releaseState ?: return
+    if (!currentState.isLoading && !currentState.hasError && !currentState.hasLoaded) return
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        when {
+            currentState.isLoading -> Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                InfiniteProgressIndicator()
+            }
+            currentState.hasError -> Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Text(stringResource(Res.string.driver_release_load_failed), color = colorScheme.error)
+                DriverTextActionButton(
+                    text = stringResource(Res.string.retry_driver_list),
+                    onClick = onRetry,
+                )
+            }
+            currentState.hasLoaded && currentState.releases.isEmpty() -> Text(
+                stringResource(Res.string.driver_release_empty),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                color = colorScheme.onSurfaceVariantSummary,
+            )
+            else -> currentState.releases.forEachIndexed { index, release ->
+                if (index > 0) {
+                    HorizontalDivider(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                }
+                DriverReleaseSection(
+                    release = release,
+                    enabled = enabled,
+                    onDownload = onDownload,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DriverReleaseSection(
     release: DriverRelease,
     enabled: Boolean,
     onDownload: (DriverReleaseAsset) -> Unit,
@@ -769,93 +831,96 @@ private fun DriverReleaseCard(
     var notesExpanded by remember(release.repository, release.tag) { mutableStateOf(false) }
     var notesOverflow by remember(release.repository, release.tag) { mutableStateOf(false) }
     val notes = release.notes.trim()
-    val releaseCardSurface = LocalReleaseCardSurface.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = releaseCardSurface,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 10.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 16.dp,
+                    top = 14.dp,
+                    end = 16.dp,
+                    bottom = if (notes.isEmpty()) 6.dp else 4.dp,
+                ),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(release.title, modifier = Modifier.weight(1f), fontSize = 16.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                release.publishedAt.substringBefore('T'),
+                modifier = Modifier.padding(start = 8.dp),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        if (notes.isNotEmpty()) {
+            Text(
+                text = notes,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = colorScheme.onSurfaceVariantSummary,
+                maxLines = if (notesExpanded) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { layoutResult ->
+                    if (!notesExpanded) notesOverflow = layoutResult.hasVisualOverflow
+                },
+            )
+            if (notesOverflow || notesExpanded) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .heightIn(min = 38.dp)
+                        .clickable(
+                            interactionSource = null,
+                            indication = null,
+                            role = Role.Button,
+                        ) { notesExpanded = !notesExpanded },
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(if (notesExpanded) Res.string.driver_release_collapse else Res.string.driver_release_expand),
+                        color = colorScheme.primary,
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+            }
+        }
+        release.assets.forEachIndexed { index, asset ->
+            if (index > 0) {
+                HorizontalDivider(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+            }
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Text(release.title, modifier = Modifier.weight(1f), fontSize = 16.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    release.publishedAt.substringBefore('T'),
-                    modifier = Modifier.padding(start = 8.dp),
+                    asset.name,
+                    modifier = Modifier.weight(1f),
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    formatDriverBytes(asset.sizeBytes),
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     color = colorScheme.onSurfaceVariantSummary,
                 )
-            }
-            if (notes.isNotEmpty()) {
-                Text(
-                    text = notes,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = colorScheme.onSurfaceVariantSummary,
-                    maxLines = if (notesExpanded) Int.MAX_VALUE else 2,
-                    overflow = TextOverflow.Ellipsis,
-                    onTextLayout = { layoutResult ->
-                        if (!notesExpanded) notesOverflow = layoutResult.hasVisualOverflow
-                    },
-                )
-                if (notesOverflow || notesExpanded) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 38.dp)
-                            .clickable(
-                                interactionSource = null,
-                                indication = null,
-                                role = Role.Button,
-                            ) { notesExpanded = !notesExpanded },
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(if (notesExpanded) Res.string.driver_release_collapse else Res.string.driver_release_expand),
-                            color = colorScheme.primary,
-                            fontSize = 14.sp,
-                            lineHeight = 18.sp,
-                        )
-                    }
-                }
-            }
-            release.assets.forEachIndexed { index, asset ->
-                if (index > 0) {
-                    Spacer(
-                        Modifier.fillMaxWidth().height(1.dp).background(colorScheme.surfaceContainer),
+                IconButton(enabled = enabled, onClick = { onDownload(asset) }, minWidth = 42.dp, minHeight = 42.dp, cornerRadius = 21.dp) {
+                    Icon(
+                        Icons.Default.FileDownload,
+                        modifier = Modifier.size(20.dp),
+                        tint = colorScheme.primary,
+                        contentDescription = stringResource(Res.string.driver_download_install),
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Text(
-                        asset.name,
-                        modifier = Modifier.weight(1f),
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        formatDriverBytes(asset.sizeBytes),
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        color = colorScheme.onSurfaceVariantSummary,
-                    )
-                    IconButton(enabled = enabled, onClick = { onDownload(asset) }, minWidth = 42.dp, minHeight = 42.dp, cornerRadius = 21.dp) {
-                        Icon(
-                            Icons.Default.FileDownload,
-                            modifier = Modifier.size(20.dp),
-                            tint = colorScheme.primary,
-                            contentDescription = stringResource(Res.string.driver_download_install),
-                        )
-                    }
                 }
             }
         }
@@ -899,21 +964,21 @@ private fun DriverBindingItem(binding: DriverAppBinding) {
 internal fun DriverListItem(
     driver: DriverInfo,
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape,
+    isFirst: Boolean = true,
+    isLast: Boolean = true,
     onClick: (String) -> Unit,
 ) {
     val showDriverDetails = { onClick(driver.driverId) }
-    Surface(
-        modifier = modifier,
-        shape = shape,
-        color = colorScheme.surfaceContainer,
-    ) {
-        ArrowPreference(
-            title = driver.name,
-            summary = "${driver.libraryName} · ${driver.abi}",
-            onClick = showDriverDetails,
-        )
-    }
+    ArrowPreference(
+        title = driver.name,
+        summary = "${driver.libraryName} · ${driver.abi}",
+        modifier = modifier.driverGroupSegment(
+            isFirst = isFirst,
+            isLast = isLast,
+            outerBottomPadding = if (isLast) 12.dp else 0.dp,
+        ),
+        onClick = showDriverDetails,
+    )
 }
 
 @Composable

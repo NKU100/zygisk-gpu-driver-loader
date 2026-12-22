@@ -61,15 +61,8 @@ fun AppTheme(
     MiuixTheme(
         controller = controller,
         content = {
-            val colorScheme = MiuixTheme.colorScheme
             CompositionLocalProvider(
                 LocalContentColor provides MiuixTheme.colorScheme.onBackground,
-                LocalReleaseCardSurface provides resolveReleaseCardSurface(
-                    isDark = isDark,
-                    enableMonet = enableMonet,
-                    surface = colorScheme.surface,
-                    surfaceContainerHigh = colorScheme.surfaceContainerHigh,
-                ),
                 LocalPageScale provides scale,
                 LocalDensity provides Density(density.density * scale, density.fontScale),
             ) {
@@ -87,13 +80,6 @@ internal fun resolveColorSchemeMode(isDark: Boolean, enableMonet: Boolean): Colo
         else -> ColorSchemeMode.Light
     }
 
-internal fun resolveReleaseCardSurface(
-    isDark: Boolean,
-    enableMonet: Boolean,
-    surface: Color,
-    surfaceContainerHigh: Color,
-): Color = if (!isDark && !enableMonet) surface else surfaceContainerHigh
-
 @Composable
 expect fun ApplySystemBarAppearance(isDark: Boolean)
 
@@ -101,7 +87,6 @@ expect fun ApplySystemBarAppearance(isDark: Boolean)
 expect fun rememberHostThemeSeedColor(): Color?
 
 internal val LocalPageScale = androidx.compose.runtime.staticCompositionLocalOf { 1f }
-internal val LocalReleaseCardSurface = staticCompositionLocalOf { Color.White }
 
 internal fun normalizePageScale(scale: Float): Float =
     if (scale.isFinite()) scale.coerceIn(0.8f, 1.1f) else 1f
