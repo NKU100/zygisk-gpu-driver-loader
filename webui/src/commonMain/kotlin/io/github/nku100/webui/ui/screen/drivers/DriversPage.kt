@@ -409,8 +409,9 @@ fun DriversPage(
                                 enabled = !state.isBusy,
                                 destructive = true,
                             )
-                            DriverCancelDeleteButton(
-                                modifier = Modifier.testTag("driver-delete-cancel"),
+                            DriverTextActionButton(
+                                text = stringResource(Res.string.cancel),
+                                modifier = Modifier.fillMaxWidth().testTag("driver-delete-cancel"),
                                 onClick = { confirmDeleteId = null },
                             )
                         }
@@ -549,7 +550,9 @@ fun DriversPage(
                                     }
                                 },
                             )
-                            DriverCancelDeleteButton(
+                            DriverTextActionButton(
+                                text = stringResource(Res.string.cancel),
+                                modifier = Modifier.fillMaxWidth(),
                                 enabled = !sourceActionBusy,
                                 onClick = { confirmDeleteRepository = null },
                             )
@@ -627,29 +630,6 @@ fun DriversPage(
 }
 
 @Composable
-private fun DriverCancelDeleteButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    OutlinedButton(
-        modifier = modifier.fillMaxWidth().height(38.dp),
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = Color.Transparent,
-            contentColor = colorScheme.onSurface,
-            disabledContainerColor = Color.Transparent,
-            disabledContentColor = colorScheme.onSurfaceVariantSummary,
-        ),
-        border = BorderStroke(1.dp, colorScheme.onSurfaceVariantSummary),
-    ) {
-        Text(stringResource(Res.string.cancel), style = MiuixTheme.textStyles.body2, color = colorScheme.onSurface)
-    }
-}
-
-@Composable
 internal fun DriverPrimaryButton(
     text: String,
     onClick: () -> Unit,
@@ -690,9 +670,9 @@ internal fun DriverTextActionButton(
         textStyle = MiuixTheme.textStyles.body2.copy(lineHeight = 18.sp),
         colors = if (destructive) {
             MiuixButtonDefaults.textButtonColors(
-                color = Color.Transparent,
-                disabledColor = Color.Transparent,
-                textColor = colorScheme.error,
+                color = colorScheme.errorContainer,
+                disabledColor = colorScheme.surfaceContainer,
+                textColor = colorScheme.onErrorContainer,
                 disabledTextColor = colorScheme.onSurfaceVariantSummary,
             )
         } else {
