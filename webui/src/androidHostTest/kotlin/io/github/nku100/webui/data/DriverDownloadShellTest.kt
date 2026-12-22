@@ -5,6 +5,7 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -28,9 +29,30 @@ class DriverDownloadShellTest {
     }
 
     @Test
+    fun downloadCommandUsesDriverHelperInsteadOfShellDownloaders() {
+        withDownload { paths ->
+            val command = paths.start(assetSize = 17)
+
+            assertTrue(command.contains("driver-helper.dex"))
+            assertTrue(command.contains("io.github.nku100.gpudriver.DriverHelper"))
+            assertTrue(command.contains("CLASSPATH='"))
+            assertTrue(command.contains("/system/bin/app_process"))
+            assertTrue(command.contains("'download'"))
+            assertTrue(command.contains("'https://github.com/owner/repo/releases/download/v1/driver.zip'"))
+            assertTrue(command.contains("'${paths.root}'"))
+            assertTrue(command.contains("'a1'"))
+            assertTrue(command.contains("'17'"))
+            assertFalse(command.contains("dalvikvm"))
+            assertFalse(command.contains("curl"))
+            assertFalse(command.contains("wget"))
+            assertFalse(command.contains("/proc/self/limits"))
+        }
+    }
+
+    @Test
     fun cancelBeforeChildStartsDoesNotLeaveDownloaderOrStatus() {
         withDownload { paths ->
-            val delayedStart = paths.start().replace("if command -v curl", "sleep 1; if command -v curl")
+            val delayedStart = paths.start().replace("TERM INT; ", "TERM INT; sleep 1; ")
             val runner = shell(delayedStart, paths).trim()
             shell(paths.cancel("0"), paths)
 
@@ -42,24 +64,56 @@ class DriverDownloadShellTest {
     }
 
     @Test
-    fun downloaderCannotWriteAnUnboundedResponse() {
+    fun successfulHelperMarksDownloadDone() {
         withDownload { paths ->
-            Files.writeString(paths.bin.resolve("curl"), """
+            paths.installFakeAppProcess(
+                """
                 #!/bin/sh
-                while [ "${'$'}1" != --output ]; do shift; done
-                output=${'$'}2
-                dd if=/dev/zero of="${'$'}output" bs=4096 count=2 2>/dev/null
-                code=${'$'}?
-                wc -c < "${'$'}output" > "${'$'}output.size"
-                exit "${'$'}code"
-            """.trimIndent() + "\n")
-            shell(paths.start(), paths)
+                root="${'$'}5"
+                nonce="${'$'}6"
+                expected="${'$'}7"
+                dd if=/dev/zero of="${'$'}root/.download-${'$'}nonce.zip" bs=1 count="${'$'}expected" 2>/dev/null
+                """.trimIndent() + "\n",
+            )
+            shell(paths.start(assetSize = 4), paths)
             eventually { Files.exists(paths.status) }
 
-            assertTrue(Files.readString(paths.status) == "FAILED")
-            val written = Files.readString(Path.of("${paths.partial}.size")).trim().toLong()
-            assertTrue(written in 1..1024, "Downloader wrote $written bytes past the OS limit")
+            assertEquals("DONE", Files.readString(paths.status))
+            assertEquals(4L, Files.size(paths.download))
+            assertFalse(Files.exists(paths.partial))
+        }
+    }
+
+    @Test
+    fun mismatchedDownloadedSizeMarksFailedAndCleansFiles() {
+        withDownload { paths ->
+            paths.installFakeAppProcess(
+                """
+                #!/bin/sh
+                root="${'$'}5"
+                nonce="${'$'}6"
+                dd if=/dev/zero of="${'$'}root/.download-${'$'}nonce.zip" bs=1 count=2 2>/dev/null
+                """.trimIndent() + "\n",
+            )
+            shell(paths.start(assetSize = 4), paths)
+            eventually { Files.exists(paths.status) }
+
+            assertEquals("FAILED", Files.readString(paths.status))
             assertFalse(Files.exists(paths.download))
+            assertFalse(Files.exists(paths.partial))
+        }
+    }
+
+    @Test
+    fun failedHelperMarksFailedAndCleansFiles() {
+        withDownload { paths ->
+            paths.installFakeAppProcess("#!/bin/sh\nexit 1\n")
+            shell(paths.start(assetSize = 4), paths)
+            eventually { Files.exists(paths.status) }
+
+            assertEquals("FAILED", Files.readString(paths.status))
+            assertFalse(Files.exists(paths.download))
+            assertFalse(Files.exists(paths.partial))
         }
     }
 
@@ -67,15 +121,7 @@ class DriverDownloadShellTest {
         val root = Files.createTempDirectory("driver-download-shell-")
         val paths = DownloadPaths(root)
         Files.createDirectory(paths.bin)
-        val probe = root.resolve("limit-probe")
-        val unitProbe = ProcessBuilder("sh", "-c", "ulimit -c 0; ulimit -f 1; dd if=/dev/zero of='$probe' bs=4096 count=1 2>/dev/null")
-            .redirectErrorStream(true).start()
-        assertTrue(unitProbe.waitFor(3, TimeUnit.SECONDS))
-        val unit = Files.size(probe)
-        Files.writeString(paths.limits, "Max file size $unit $unit bytes\n")
-        val curl = paths.bin.resolve("curl")
-        Files.writeString(curl, "#!/bin/sh\nexec sleep 30\n")
-        assertTrue(curl.toFile().setExecutable(true))
+        paths.installFakeAppProcess("#!/bin/sh\nexec sleep 30\n")
         try {
             block(paths)
         } finally {
@@ -85,7 +131,11 @@ class DriverDownloadShellTest {
     }
 
     private fun shell(command: String, paths: DownloadPaths): String {
-        val builder = ProcessBuilder("sh", "-c", command.replace("/proc/self/limits", "'${paths.limits}'")).redirectErrorStream(true)
+        val rewritten = command.replace(
+            "/system/bin/app_process",
+            paths.appProcess.toString(),
+        )
+        val builder = ProcessBuilder("sh", "-c", rewritten).redirectErrorStream(true)
         builder.environment()["PATH"] = "${paths.bin}:${builder.environment()["PATH"]}"
         val process = builder.start()
         val output = CompletableFuture.supplyAsync { process.inputStream.bufferedReader().use { it.readText() } }
@@ -110,21 +160,42 @@ class DriverDownloadShellTest {
         assertTrue(condition())
     }
 
-    private class DownloadPaths(root: Path) {
+    private class DownloadPaths(val root: Path) {
         val bin: Path = root.resolve("bin")
-        val limits: Path = root.resolve("limits")
+        val appProcess: Path = bin.resolve("app_process")
         val download: Path = root.resolve(".download-a1.zip")
         val partial: Path = root.resolve(".download-a1.zip.part")
         val pid: Path = root.resolve(".download-a1.pid")
         val status: Path = root.resolve(".download-a1.status")
 
-        fun start(): String = DriverRepository.startDownloadCommand(
-            DriverReleaseAsset("owner/repo", "driver.zip", "https://github.com/owner/repo/releases/download/v1/driver.zip", 1, 0),
-            partial.toString(), download.toString(), pid.toString(), status.toString(),
+        fun installFakeAppProcess(script: String) {
+            Files.writeString(appProcess, script)
+            assertTrue(appProcess.toFile().setExecutable(true))
+        }
+
+        fun start(assetSize: Long = 1L): String = DriverRepository.startDownloadCommand(
+            DriverReleaseAsset(
+                "owner/repo",
+                "driver.zip",
+                "https://github.com/owner/repo/releases/download/v1/driver.zip",
+                assetSize,
+                0,
+            ),
+            root.toString(),
+            "a1",
+            partial.toString(),
+            download.toString(),
+            pid.toString(),
+            status.toString(),
         )
 
         fun cancel(runner: String): String = DriverRepository.cancelDownloadCommand(
-            partial.toString(), download.toString(), pid.toString(), status.toString(), runner, true,
+            partial.toString(),
+            download.toString(),
+            pid.toString(),
+            status.toString(),
+            runner,
+            true,
         )
     }
 }

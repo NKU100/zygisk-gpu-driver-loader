@@ -61,7 +61,7 @@ dependency.so        # 可选，文件名由驱动包决定
 
 内置仓库为 `StevenMXZ/Adreno-Tools-Drivers`、`The412Banner/Banners-Turnip`、`faux123/turnip-faux123-driver` 和 `K11MCH1/AdrenoToolsDrivers`。默认仓库和自定义仓库都可以删除；“一键添加默认仓库”会在确认后补齐默认仓库，并与已有仓库去重。删除仓库不会删除已经导入的驱动。
 
-“添加仓库”接受 `所有者/仓库名`、GitHub 仓库链接或 Releases 页面链接。每个仓库显示最近 30 个 Release 中符合条件的 ZIP；不展示草稿以及文件名以 `-wayland.zip` 或 `-linux.zip` 结尾的包。下载依赖设备上的 `curl` 或 `wget` 和 GitHub 网络连接。
+“添加仓库”接受 `所有者/仓库名`、GitHub 仓库链接或 Releases 页面链接。每个仓库显示最近 30 个 Release 中符合条件的 ZIP；不展示草稿以及文件名以 `-wayland.zip` 或 `-linux.zip` 结尾的包。下载由模块内置的 DEX helper 通过系统 HTTPS 完成，不依赖 shell 中的 `curl` 或 `wget`；仍需可访问 GitHub 的网络连接。
 
 下载的 ZIP 会经过与本地导入相同的格式、ELF 和文件完整性检查；GitHub 提供 SHA-256 摘要时还会比对摘要。下载和导入成功不能证明驱动适用于当前硬件，仍需自行选择兼容版本。
 

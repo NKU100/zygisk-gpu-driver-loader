@@ -1,4 +1,4 @@
-package io.github.nku100.gpudriver.importer;
+package io.github.nku100.gpudriver;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -6,6 +6,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.RandomAccessFile;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.CharacterCodingException;
@@ -15,9 +19,11 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
@@ -34,62 +40,79 @@ import java.util.Set;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
+import javax.net.ssl.HttpsURLConnection;
 
-public final class DriverPathHelper {
+public final class DriverHelper {
     private static final String PROTOCOL = "DRIVER_IMPORT_V1";
     private static final Path SHARED_ROOT = Paths.get("/storage/emulated/0");
     private static final Limits DEFAULT_LIMITS = new Limits(
             512L * 1024 * 1024, 4L * 1024 * 1024, 4096, 64 * 1024, 128, 512L * 1024 * 1024);
+    private static final int DOWNLOAD_CONNECT_TIMEOUT_MS = 20_000;
+    private static final int DOWNLOAD_READ_TIMEOUT_MS = 60_000;
+    private static final int MAX_DOWNLOAD_REDIRECTS = 5;
+    private static final int DOWNLOAD_BUFFER_BYTES = 64 * 1024;
     private static final int UTF8_FLAG = 1 << 11;
     private static final int DATA_DESCRIPTOR_FLAG = 1 << 3;
     private static final Charset CP437 = Charset.forName("Cp437");
 
-    private DriverPathHelper() {}
+    private DriverHelper() {}
 
     public static void main(String[] args) {
         PrintStream output = System.out;
+        boolean downloadCommand = args.length > 0 && "download".equals(args[0]);
         try {
             if (args.length == 2 && "list".equals(args[0])) {
-                List<PathEntry> entries = listDirectory(Paths.get(args[1]), SHARED_ROOT);
+                List<PathEntry> entries = listDirectory(parsePathArgument(args[1]), SHARED_ROOT);
                 output.println(PROTOCOL + "\tOK\tLIST");
                 for (PathEntry entry : entries) {
                     output.println((entry.directory ? "DIR" : "ZIP") + "\t" + encode(entry.name));
                 }
                 return;
             }
-            if (args.length == 4 && "prepare".equals(args[0])) {
-                PreparedImport prepared = prepareArchive(
-                        Paths.get(args[1]), Paths.get(args[2]), args[3], SHARED_ROOT);
-                printPrepared(output, prepared);
+            if (args.length == 5 && "download".equals(args[0])) {
+                download(
+                        args[1],
+                        parsePathArgument(args[2]),
+                        args[3],
+                        parseExpectedSize(args[4]));
                 return;
             }
-            if (args.length == 4 && "prepare-download".equals(args[0])) {
-                PreparedImport prepared = prepareDownloadedArchive(
-                        Paths.get(args[1]), Paths.get(args[2]), args[3]);
-                printPrepared(output, prepared);
+            if (args.length == 4 && "stage".equals(args[0])) {
+                StagedImport staged = stageArchive(
+                        parsePathArgument(args[1]),
+                        parsePathArgument(args[2]),
+                        args[3],
+                        DEFAULT_LIMITS);
+                printStaged(output, staged);
                 return;
             }
             throw new HelperException("INVALID_ARGUMENT");
         } catch (HelperException error) {
-            output.println(PROTOCOL + "\tERROR\t" + error.code);
+            if (downloadCommand) {
+                System.err.println(error.code);
+            }
+            else output.println(PROTOCOL + "\tERROR\t" + error.code);
             System.exit(2);
         } catch (Throwable error) {
-            output.println(PROTOCOL + "\tERROR\tSTORAGE_ERROR");
+            if (downloadCommand) {
+                System.err.println("TRANSFER_FAILED");
+            }
+            else output.println(PROTOCOL + "\tERROR\tSTORAGE_ERROR");
             System.exit(2);
         }
     }
 
-    private static void printPrepared(PrintStream output, PreparedImport prepared) {
-        output.println(PROTOCOL + "\tOK\tPREPARE");
-        output.println("ARCHIVE\t" + prepared.archiveSha256);
-        if (prepared.metaJson != null) output.println("META\t" + Base64.getEncoder().encodeToString(prepared.metaJson));
-        for (ArchiveEntry entry : prepared.entries) {
+    private static void printStaged(PrintStream output, StagedImport staged) {
+        output.println(PROTOCOL + "\tOK\tSTAGE");
+        output.println("ARCHIVE\t" + staged.archiveSha256);
+        if (staged.metaJson != null) output.println("META\t" + Base64.getEncoder().encodeToString(staged.metaJson));
+        for (ArchiveEntry entry : staged.entries) {
             output.println("ENTRY\t" + encode(entry.path) + "\t" + (entry.regular ? "1" : "0") + "\t0");
         }
-        for (PreparedFile file : prepared.files) {
+        for (StagedFile file : staged.files) {
             output.println("FILE\t" + encode(file.name) + "\t" + file.size + "\t" + file.sha256);
         }
-        output.println("STAGE\t" + prepared.stageName);
+        output.println("STAGE\t" + staged.stageName);
     }
 
     static List<PathEntry> listDirectory(Path requestedPath, Path storageRoot) throws HelperException {
@@ -136,55 +159,31 @@ public final class DriverPathHelper {
         return Collections.unmodifiableList(entries);
     }
 
-    static PreparedImport prepareArchive(Path requestedZip, Path driversRoot, String nonce,
-                                         Path storageRoot) throws HelperException {
-        return prepareArchive(requestedZip, driversRoot, nonce, storageRoot, DEFAULT_LIMITS);
+    static StagedImport stageArchive(Path requestedZip, Path driversRoot, String nonce) throws HelperException {
+        return stageArchive(requestedZip, driversRoot, nonce, DEFAULT_LIMITS);
     }
 
-    static PreparedImport prepareDownloadedArchive(Path requestedZip, Path driversRoot, String nonce)
-            throws HelperException {
-        return prepareArchive(requestedZip, driversRoot, nonce, SHARED_ROOT, DEFAULT_LIMITS, true);
-    }
-
-    static PreparedImport prepareArchive(Path requestedZip, Path driversRoot, String nonce,
-                                         Path storageRoot, Limits limits) throws HelperException {
-        return prepareArchive(requestedZip, driversRoot, nonce, storageRoot, limits, false);
-    }
-
-    private static PreparedImport prepareArchive(Path requestedZip, Path driversRoot, String nonce,
-                                                 Path storageRoot, Limits limits, boolean privateDownload)
+    static StagedImport stageArchive(Path requestedZip, Path driversRoot, String nonce, Limits limits)
             throws HelperException {
         if (nonce == null || !nonce.matches("[0-9a-f]{1,64}")) throw new HelperException("INVALID_ARGUMENT");
-        Path root;
-        try {
-            Files.createDirectories(driversRoot);
-            root = driversRoot.toRealPath(LinkOption.NOFOLLOW_LINKS);
-        } catch (IOException error) {
-            throw new HelperException("STORAGE_ERROR", error);
-        }
-        if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
-            throw new HelperException("STORAGE_ERROR");
-        }
-
-        Path lexicalRoot = privateDownload ? driversRoot.toAbsolutePath().normalize() : storageRoot.toAbsolutePath().normalize();
-        Path allowedRoot = privateDownload ? realPath(root, "STORAGE_ERROR") : realPath(storageRoot, "ACCESS_DENIED");
-        Path lexicalZip = requestedZip.toAbsolutePath().normalize();
-        if (!lexicalZip.startsWith(lexicalRoot) || Files.isSymbolicLink(lexicalZip) ||
-                (privateDownload && !lexicalZip.getFileName().toString().equals(".download-" + nonce + ".zip"))) {
+        Path root = ensureDriversRoot(driversRoot);
+        if (requestedZip == null || !requestedZip.isAbsolute()) throw new HelperException("INVALID_PATH");
+        Path lexicalZip = requestedZip.normalize();
+        if (lexicalZip.getParent() == null || lexicalZip.getFileName() == null ||
+                Files.isSymbolicLink(lexicalZip)) {
             throw new HelperException("INVALID_PATH");
         }
         Path zip;
         try {
             Path realParent = lexicalZip.getParent().toRealPath();
             zip = realParent.resolve(lexicalZip.getFileName()).normalize();
-        } catch (IOException error) {
+        } catch (IOException | SecurityException error) {
             throw new HelperException("ACCESS_DENIED", error);
         }
-        if (!zip.startsWith(allowedRoot)) throw new HelperException("INVALID_PATH");
         BasicFileAttributes sourceAttributes;
         try {
             sourceAttributes = Files.readAttributes(zip, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        } catch (IOException error) {
+        } catch (IOException | SecurityException error) {
             throw new HelperException("ACCESS_DENIED", error);
         }
         if (!sourceAttributes.isRegularFile() || sourceAttributes.isSymbolicLink()) {
@@ -215,7 +214,7 @@ public final class DriverPathHelper {
             } catch (IOException error) {
                 throw new HelperException("STORAGE_ERROR", error);
             }
-            PreparedImport result = extractArchive(snapshot, archive, stage, limits);
+            StagedImport result = extractArchive(snapshot, archive, stage, limits);
             succeeded = true;
             return result;
         } catch (HelperException error) {
@@ -226,6 +225,251 @@ public final class DriverPathHelper {
             if (snapshotOwned) deleteIfExists(snapshot);
             if (stageOwned && !succeeded) deleteTree(stage);
         }
+    }
+
+    static void download(String rawUrl, Path driversRoot, String nonce, long expectedSize)
+            throws HelperException {
+        if (nonce == null || !nonce.matches("[0-9a-f]{1,64}")) throw new HelperException("INVALID_ARGUMENT");
+        if (expectedSize <= 0) throw new HelperException("INVALID_ARGUMENT");
+        if (expectedSize > DEFAULT_LIMITS.maxArchiveBytes) throw new HelperException("LIMIT_EXCEEDED");
+        URI initialUri = validateInitialDownloadUri(rawUrl);
+        Path root = ensureDriversRoot(driversRoot);
+        Path partial = root.resolve(".download-" + nonce + ".zip.part");
+        Path finalZip = root.resolve(".download-" + nonce + ".zip");
+        if (Files.exists(partial, LinkOption.NOFOLLOW_LINKS) ||
+                Files.exists(finalZip, LinkOption.NOFOLLOW_LINKS)) {
+            throw new HelperException("STORAGE_ERROR");
+        }
+        downloadRemote(initialUri, partial, finalZip, expectedSize);
+    }
+
+    private static void downloadRemote(URI initialUri, Path partial, Path finalZip, long expectedSize)
+            throws HelperException {
+        URI current = initialUri;
+        for (int redirectCount = 0; ; redirectCount++) {
+            HttpsURLConnection connection;
+            try {
+                URL url = current.toURL();
+                java.net.URLConnection raw = url.openConnection();
+                if (!(raw instanceof HttpsURLConnection)) throw new HelperException("TRANSFER_FAILED");
+                connection = (HttpsURLConnection) raw;
+            } catch (IOException error) {
+                throw new HelperException("TRANSFER_FAILED", error);
+            }
+            try {
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(DOWNLOAD_CONNECT_TIMEOUT_MS);
+                connection.setReadTimeout(DOWNLOAD_READ_TIMEOUT_MS);
+                connection.setRequestMethod("GET");
+                connection.setUseCaches(false);
+                connection.setRequestProperty("Accept", "application/octet-stream");
+                connection.setRequestProperty("User-Agent", "GPU-Driver-Loader");
+                int status;
+                try {
+                    status = connection.getResponseCode();
+                } catch (IOException error) {
+                    throw new HelperException("TRANSFER_FAILED", error);
+                }
+                if (isRedirectStatus(status)) {
+                    if (redirectCount >= MAX_DOWNLOAD_REDIRECTS) {
+                        throw new HelperException("TRANSFER_FAILED");
+                    }
+                    String location = connection.getHeaderField("Location");
+                    current = resolveDownloadRedirect(current, location);
+                    continue;
+                }
+                if (status != HttpURLConnection.HTTP_OK) throw new HelperException("TRANSFER_FAILED");
+                long contentLength = connection.getContentLengthLong();
+                if (contentLength >= 0 && contentLength != expectedSize) {
+                    throw new HelperException("TRANSFER_FAILED");
+                }
+                InputStream input;
+                try {
+                    input = connection.getInputStream();
+                } catch (IOException error) {
+                    throw new HelperException("TRANSFER_FAILED", error);
+                }
+                try (InputStream stream = input) {
+                    saveDownloadedStream(stream, expectedSize, partial, finalZip);
+                } catch (HelperException error) {
+                    throw error;
+                } catch (IOException error) {
+                    throw new HelperException("TRANSFER_FAILED", error);
+                }
+                return;
+            } catch (HelperException error) {
+                throw error;
+            } catch (IOException error) {
+                throw new HelperException("TRANSFER_FAILED", error);
+            } finally {
+                connection.disconnect();
+            }
+        }
+    }
+
+    static URI validateInitialDownloadUri(String rawUrl) throws HelperException {
+        if (rawUrl == null || rawUrl.isEmpty() || rawUrl.indexOf('?') >= 0 ||
+                rawUrl.indexOf('#') >= 0 || rawUrl.indexOf('\\') >= 0 ||
+                rawUrl.indexOf('\0') >= 0 || containsControl(rawUrl)) {
+            throw new HelperException("INVALID_ARGUMENT");
+        }
+        URI uri;
+        try {
+            uri = new URI(rawUrl);
+        } catch (URISyntaxException error) {
+            throw new HelperException("INVALID_ARGUMENT", error);
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme()) ||
+                !"github.com".equalsIgnoreCase(uri.getHost()) ||
+                uri.getRawUserInfo() != null ||
+                (uri.getPort() != -1 && uri.getPort() != 443) ||
+                uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new HelperException("INVALID_ARGUMENT");
+        }
+        String rawPath = uri.getRawPath();
+        if (rawPath == null || !rawPath.startsWith("/")) {
+            throw new HelperException("INVALID_ARGUMENT");
+        }
+        String[] segments = rawPath.substring(1).split("/", -1);
+        if (segments.length < 6 ||
+                !segments[0].matches("[A-Za-z0-9-]{1,39}") ||
+                !segments[1].matches("[A-Za-z0-9._-]{1,100}") ||
+                ".".equals(segments[1]) || "..".equals(segments[1]) ||
+                !"releases".equals(segments[2]) || !"download".equals(segments[3])) {
+            throw new HelperException("INVALID_ARGUMENT");
+        }
+        for (int index = 4; index < segments.length; index++) {
+            String segment = segments[index];
+            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+                throw new HelperException("INVALID_ARGUMENT");
+            }
+        }
+        return uri;
+    }
+
+    static URI resolveDownloadRedirect(URI current, String location) throws HelperException {
+        if (current == null || location == null) throw new HelperException("TRANSFER_FAILED");
+        String trimmed = location.trim();
+        if (trimmed.isEmpty() || trimmed.indexOf('\\') >= 0 || trimmed.indexOf('\0') >= 0 ||
+                containsControl(trimmed)) {
+            throw new HelperException("TRANSFER_FAILED");
+        }
+        URI target;
+        try {
+            target = current.resolve(trimmed);
+        } catch (IllegalArgumentException error) {
+            throw new HelperException("TRANSFER_FAILED", error);
+        }
+        return validateRedirectTarget(target);
+    }
+
+    static URI validateRedirectTarget(URI target) throws HelperException {
+        if (target == null || !"https".equalsIgnoreCase(target.getScheme()) ||
+                target.getHost() == null || target.getRawUserInfo() != null ||
+                (target.getPort() != -1 && target.getPort() != 443)) {
+            throw new HelperException("TRANSFER_FAILED");
+        }
+        String host = target.getHost().toLowerCase(Locale.ROOT);
+        if (!"github.com".equals(host) && !host.endsWith(".githubusercontent.com")) {
+            throw new HelperException("TRANSFER_FAILED");
+        }
+        return target;
+    }
+
+    static void saveDownloadedStream(InputStream input, long expectedSize, Path partialPath, Path finalPath)
+            throws HelperException {
+        if (input == null || partialPath == null || finalPath == null || expectedSize <= 0) {
+            throw new HelperException("INVALID_ARGUMENT");
+        }
+        if (Files.exists(finalPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new HelperException("STORAGE_ERROR");
+        }
+        boolean partialCreated = false;
+        boolean completed = false;
+        try {
+            try (OutputStream output = Files.newOutputStream(partialPath,
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                partialCreated = true;
+                byte[] buffer = new byte[DOWNLOAD_BUFFER_BYTES];
+                long total = 0;
+                while (true) {
+                    int count;
+                    try {
+                        count = input.read(buffer);
+                    } catch (IOException error) {
+                        throw new HelperException("TRANSFER_FAILED", error);
+                    }
+                    if (count < 0) break;
+                    if (count == 0) continue;
+                    total += count;
+                    if (total > expectedSize) throw new HelperException("TRANSFER_FAILED");
+                    try {
+                        output.write(buffer, 0, count);
+                    } catch (IOException error) {
+                        throw new HelperException("STORAGE_ERROR", error);
+                    }
+                }
+                if (total != expectedSize) throw new HelperException("TRANSFER_FAILED");
+            }
+            if (Files.exists(finalPath, LinkOption.NOFOLLOW_LINKS)) {
+                throw new HelperException("STORAGE_ERROR");
+            }
+            try {
+                Files.move(partialPath, finalPath, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException error) {
+                throw new HelperException("STORAGE_ERROR", error);
+            }
+            completed = true;
+        } catch (HelperException error) {
+            throw error;
+        } catch (IOException error) {
+            throw new HelperException("STORAGE_ERROR", error);
+        } finally {
+            if (partialCreated && !completed) deleteIfExists(partialPath);
+        }
+    }
+
+    private static Path ensureDriversRoot(Path driversRoot) throws HelperException {
+        if (driversRoot == null) throw new HelperException("INVALID_ARGUMENT");
+        Path root;
+        try {
+            Files.createDirectories(driversRoot);
+            root = driversRoot.toRealPath(LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException | SecurityException error) {
+            throw new HelperException("STORAGE_ERROR", error);
+        }
+        if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            throw new HelperException("STORAGE_ERROR");
+        }
+        return root;
+    }
+
+    private static Path parsePathArgument(String value) throws HelperException {
+        if (value == null || value.isEmpty() || value.indexOf('\0') >= 0 || containsControl(value)) {
+            throw new HelperException("INVALID_PATH");
+        }
+        try {
+            return Paths.get(value);
+        } catch (InvalidPathException error) {
+            throw new HelperException("INVALID_PATH", error);
+        }
+    }
+
+    private static long parseExpectedSize(String raw) throws HelperException {
+        if (raw == null || !raw.matches("[0-9]{1,19}")) throw new HelperException("INVALID_ARGUMENT");
+        long value;
+        try {
+            value = Long.parseLong(raw);
+        } catch (NumberFormatException error) {
+            throw new HelperException("INVALID_ARGUMENT", error);
+        }
+        if (value <= 0) throw new HelperException("INVALID_ARGUMENT");
+        if (value > DEFAULT_LIMITS.maxArchiveBytes) throw new HelperException("LIMIT_EXCEEDED");
+        return value;
+    }
+
+    private static boolean isRedirectStatus(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
     }
 
     private static void copySnapshot(Path source, Path snapshot, long maximumBytes) throws HelperException {
@@ -358,9 +602,9 @@ public final class DriverPathHelper {
         }
     }
 
-    private static PreparedImport extractArchive(Path zipPath, Archive archive, Path stage,
-                                                  Limits limits) throws IOException, HelperException {
-        List<PreparedFile> files = new ArrayList<>();
+    private static StagedImport extractArchive(Path zipPath, Archive archive, Path stage,
+                                               Limits limits) throws IOException, HelperException {
+        List<StagedFile> files = new ArrayList<>();
         byte[] metadata = null;
         int libraryCount = 0;
         long[] totalExpanded = {0};
@@ -388,7 +632,7 @@ public final class DriverPathHelper {
                     long actualSize = streamEntry(zip, entry, output, metadataBuffer, digest, totalExpanded, limits);
                     if (extract) {
                         String hash = hex(digest.digest());
-                        files.add(new PreparedFile(entry.normalizedPath, actualSize, hash));
+                        files.add(new StagedFile(entry.normalizedPath, actualSize, hash));
                         if (isMetadata) metadata = metadataBuffer.toByteArray();
                         if (isRootLibrary && !isArm64Elf(outputPath)) {
                             throw new HelperException("INVALID_DRIVER_LIBRARY");
@@ -403,7 +647,7 @@ public final class DriverPathHelper {
         } catch (IOException error) {
             throw new HelperException("STORAGE_ERROR", error);
         }
-        return new PreparedImport(archiveHash, metadata, archive.entries, files, stage.getFileName().toString());
+        return new StagedImport(archiveHash, metadata, archive.entries, files, stage.getFileName().toString());
     }
 
     private static long streamEntry(RandomAccessFile zip, ArchiveEntry entry, OutputStream output,
@@ -714,7 +958,7 @@ public final class DriverPathHelper {
     private static void deleteTree(Path root) {
         if (root == null || !Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
         try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(DriverPathHelper::deleteIfExists);
+            paths.sorted(Comparator.reverseOrder()).forEach(DriverHelper::deleteIfExists);
         } catch (IOException ignored) {
             // Best-effort cleanup is constrained to nonce-owned paths.
         }
@@ -730,15 +974,15 @@ public final class DriverPathHelper {
         }
     }
 
-    static final class PreparedImport {
+    static final class StagedImport {
         final String archiveSha256;
         final byte[] metaJson;
         final List<ArchiveEntry> entries;
-        final List<PreparedFile> files;
+        final List<StagedFile> files;
         final String stageName;
 
-        PreparedImport(String archiveSha256, byte[] metaJson, List<ArchiveEntry> entries,
-                       List<PreparedFile> files, String stageName) {
+        StagedImport(String archiveSha256, byte[] metaJson, List<ArchiveEntry> entries,
+                     List<StagedFile> files, String stageName) {
             this.archiveSha256 = archiveSha256;
             this.metaJson = metaJson;
             this.entries = Collections.unmodifiableList(new ArrayList<>(entries));
@@ -747,12 +991,12 @@ public final class DriverPathHelper {
         }
     }
 
-    static final class PreparedFile {
+    static final class StagedFile {
         final String name;
         final long size;
         final String sha256;
 
-        PreparedFile(String name, long size, String sha256) {
+        StagedFile(String name, long size, String sha256) {
             this.name = name;
             this.size = size;
             this.sha256 = sha256;

@@ -1,15 +1,18 @@
-package io.github.nku100.gpudriver.importer;
+package io.github.nku100.gpudriver;
 
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.List;
@@ -23,7 +26,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.junit.Assume.assumeNoException;
 
-public final class DriverPathHelperTest {
+public final class DriverHelperTest {
     private static final byte[] META = (
             "{\"name\":\"Mesa Turnip\",\"libraryName\":\"vulkan.ad07xx.so\",\"abi\":\"arm64-v8a\"}"
     ).getBytes(StandardCharsets.UTF_8);
@@ -40,7 +43,7 @@ public final class DriverPathHelperTest {
         Files.write(shared.resolve("a.txt"), new byte[]{2});
         Files.write(shared.resolve("a.zip"), new byte[]{3});
 
-        List<DriverPathHelper.PathEntry> entries = DriverPathHelper.listDirectory(shared, shared);
+        List<DriverHelper.PathEntry> entries = DriverHelper.listDirectory(shared, shared);
 
         assertEquals(Arrays.asList("A dir/", "z-dir/", "a.zip", "b.ZIP"), display(entries));
     }
@@ -51,7 +54,7 @@ public final class DriverPathHelperTest {
         Files.createDirectory(shared.resolve("驱动 包"));
         Files.write(shared.resolve("Turnip 驱动.zip"), new byte[]{1});
 
-        List<DriverPathHelper.PathEntry> entries = DriverPathHelper.listDirectory(shared, shared);
+        List<DriverHelper.PathEntry> entries = DriverHelper.listDirectory(shared, shared);
 
         assertEquals(Arrays.asList("驱动 包/", "Turnip 驱动.zip"), display(entries));
     }
@@ -61,7 +64,7 @@ public final class DriverPathHelperTest {
         Path shared = temporaryFolder.newFolder("shared").toPath();
         Path outside = temporaryFolder.newFolder("outside").toPath();
 
-        assertFailure("INVALID_PATH", () -> DriverPathHelper.listDirectory(outside, shared));
+        assertFailure("INVALID_PATH", () -> DriverHelper.listDirectory(outside, shared));
     }
 
     @Test
@@ -77,7 +80,7 @@ public final class DriverPathHelperTest {
         }
 
         Path drivers = temporaryFolder.newFolder("drivers").toPath();
-        assertFailure("INVALID_PATH", () -> DriverPathHelper.prepareArchive(link, drivers, "a1", shared));
+        assertFailure("INVALID_PATH", () -> DriverHelper.stageArchive(link, drivers, "a1"));
         assertDirectoryEmpty(drivers);
     }
 
@@ -97,17 +100,17 @@ public final class DriverPathHelperTest {
         Path drivers = temporaryFolder.newFolder("drivers").toPath();
         byte[] archiveBytes = Files.readAllBytes(zip);
 
-        DriverPathHelper.PreparedImport prepared =
-                DriverPathHelper.prepareArchive(zip, drivers, "a2", shared);
+        DriverHelper.StagedImport staged =
+                DriverHelper.stageArchive(zip, drivers, "a2");
 
-        assertEquals(sha256(archiveBytes), prepared.archiveSha256);
-        assertArrayEquals(META, prepared.metaJson);
-        assertEquals(Arrays.asList("meta.json", "vulkan.ad07xx.so", "libutils.so"), fileNames(prepared.files));
-        assertEquals(5, prepared.entries.size());
-        assertTrue(prepared.entries.get(3).directory);
-        assertEquals(sha256(mainLibrary), fileHash(prepared.files, "vulkan.ad07xx.so"));
-        assertEquals(sha256(dependency), fileHash(prepared.files, "libutils.so"));
-        Path stage = drivers.resolve(prepared.stageName);
+        assertEquals(sha256(archiveBytes), staged.archiveSha256);
+        assertArrayEquals(META, staged.metaJson);
+        assertEquals(Arrays.asList("meta.json", "vulkan.ad07xx.so", "libutils.so"), fileNames(staged.files));
+        assertEquals(5, staged.entries.size());
+        assertTrue(staged.entries.get(3).directory);
+        assertEquals(sha256(mainLibrary), fileHash(staged.files, "vulkan.ad07xx.so"));
+        assertEquals(sha256(dependency), fileHash(staged.files, "libutils.so"));
+        Path stage = drivers.resolve(staged.stageName);
         assertArrayEquals(META, Files.readAllBytes(stage.resolve("meta.json")));
         assertArrayEquals(mainLibrary, Files.readAllBytes(stage.resolve("vulkan.ad07xx.so")));
         assertArrayEquals(dependency, Files.readAllBytes(stage.resolve("libutils.so")));
@@ -115,21 +118,27 @@ public final class DriverPathHelperTest {
     }
 
     @Test
-    public void acceptsDownloadedZipOnlyFromNonceOwnedPrivatePath() throws Exception {
-        Path shared = temporaryFolder.newFolder("shared").toPath();
+    public void acceptsZipFromPrivateModulePathWithoutSourceRestriction() throws Exception {
         Path drivers = temporaryFolder.newFolder("drivers").toPath();
         Path downloaded = drivers.resolve(".download-a1.zip");
         byte[] archive = writeZip(downloaded, validEntries());
 
-        DriverPathHelper.PreparedImport prepared =
-                DriverPathHelper.prepareDownloadedArchive(downloaded, drivers, "a1");
+        DriverHelper.StagedImport staged =
+                DriverHelper.stageArchive(downloaded, drivers, "a1");
 
-        assertEquals(sha256(archive), prepared.archiveSha256);
-        assertArrayEquals(META, prepared.metaJson);
-        assertArrayEquals(arm64Elf("main"), Files.readAllBytes(drivers.resolve(prepared.stageName).resolve("vulkan.ad07xx.so")));
+        assertEquals(sha256(archive), staged.archiveSha256);
+        assertArrayEquals(META, staged.metaJson);
+        assertArrayEquals(arm64Elf("main"), Files.readAllBytes(drivers.resolve(staged.stageName).resolve("vulkan.ad07xx.so")));
         assertTrue(Files.exists(downloaded));
-        assertFailure("INVALID_PATH", () -> DriverPathHelper.prepareDownloadedArchive(
-                shared.resolve(".download-a1.zip"), drivers, "a1"));
+    }
+
+    @Test
+    public void rejectsRelativeSourcePath() throws Exception {
+        Path drivers = temporaryFolder.newFolder("drivers").toPath();
+
+        assertFailure("INVALID_PATH", () -> DriverHelper.stageArchive(
+                Paths.get("relative.zip"), drivers, "a1"));
+        assertDirectoryEmpty(drivers);
     }
 
     @Test
@@ -169,7 +178,7 @@ public final class DriverPathHelperTest {
         byte[] bytes = writeZip(malformed, validEntries());
         bytes[bytes.length - 22] = 0;
         Files.write(malformed, bytes);
-        assertFailure("INVALID_ARCHIVE", () -> DriverPathHelper.prepareArchive(malformed, drivers, "c1", shared));
+        assertFailure("INVALID_ARCHIVE", () -> DriverHelper.stageArchive(malformed, drivers, "c1"));
         assertDirectoryEmpty(drivers);
 
         Path encrypted = shared.resolve("encrypted.zip");
@@ -177,7 +186,7 @@ public final class DriverPathHelperTest {
                 RawEntry.file("meta.json", META),
                 RawEntry.file("vulkan.ad07xx.so", arm64Elf("main")).withFlags(1)
         ));
-        assertFailure("UNSUPPORTED_ARCHIVE", () -> DriverPathHelper.prepareArchive(encrypted, drivers, "c2", shared));
+        assertFailure("UNSUPPORTED_ARCHIVE", () -> DriverHelper.stageArchive(encrypted, drivers, "c2"));
         assertDirectoryEmpty(drivers);
 
         Path zip64 = shared.resolve("zip64.zip");
@@ -186,7 +195,7 @@ public final class DriverPathHelperTest {
         zip64Bytes[eocd + 10] = (byte) 0xff;
         zip64Bytes[eocd + 11] = (byte) 0xff;
         Files.write(zip64, zip64Bytes);
-        assertFailure("UNSUPPORTED_ARCHIVE", () -> DriverPathHelper.prepareArchive(zip64, drivers, "c3", shared));
+        assertFailure("UNSUPPORTED_ARCHIVE", () -> DriverHelper.stageArchive(zip64, drivers, "c3"));
         assertDirectoryEmpty(drivers);
     }
 
@@ -200,13 +209,13 @@ public final class DriverPathHelperTest {
         Path existingSnapshot = drivers.resolve(".snapshot-e1.zip");
         byte[] snapshotMarker = "keep snapshot".getBytes(StandardCharsets.UTF_8);
         Files.write(existingSnapshot, snapshotMarker);
-        assertFailure("ACCESS_DENIED", () -> DriverPathHelper.prepareArchive(zip, drivers, "e1", shared));
+        assertFailure("ACCESS_DENIED", () -> DriverHelper.stageArchive(zip, drivers, "e1"));
         assertArrayEquals(snapshotMarker, Files.readAllBytes(existingSnapshot));
 
         Path existingStage = Files.createDirectory(drivers.resolve(".stage-e2"));
         byte[] stageMarker = "keep stage".getBytes(StandardCharsets.UTF_8);
         Files.write(existingStage.resolve("marker"), stageMarker);
-        assertFailure("STORAGE_ERROR", () -> DriverPathHelper.prepareArchive(zip, drivers, "e2", shared));
+        assertFailure("STORAGE_ERROR", () -> DriverHelper.stageArchive(zip, drivers, "e2"));
         assertArrayEquals(stageMarker, Files.readAllBytes(existingStage.resolve("marker")));
         try (java.util.stream.Stream<Path> children = Files.list(drivers)) {
             assertEquals(2, children.count());
@@ -224,10 +233,109 @@ public final class DriverPathHelperTest {
         ));
         Path drivers = temporaryFolder.newFolder("drivers").toPath();
 
-        assertFailure("LIMIT_EXCEEDED", () -> DriverPathHelper.prepareArchive(
-                zip, drivers, "d1", shared, new DriverPathHelper.Limits(1024 * 1024, 4096, 16, 64 * 1024, 128, 64)
+        assertFailure("LIMIT_EXCEEDED", () -> DriverHelper.stageArchive(
+                zip, drivers, "d1", new DriverHelper.Limits(1024 * 1024, 4096, 16, 64 * 1024, 128, 64)
         ));
         assertDirectoryEmpty(drivers);
+    }
+
+    @Test
+    public void acceptsGitHubReleaseAssetUrl() throws Exception {
+        URI uri = DriverHelper.validateInitialDownloadUri(
+                "https://github.com/owner/repo/releases/download/v1/Turnip%20Driver.zip");
+
+        assertEquals("github.com", uri.getHost());
+        assertEquals("/owner/repo/releases/download/v1/Turnip%20Driver.zip", uri.getRawPath());
+    }
+
+    @Test
+    public void rejectsUntrustedDownloadUrls() throws Exception {
+        for (String value : Arrays.asList(
+                "http://github.com/owner/repo/releases/download/v1/Driver.zip",
+                "https://api.github.com/repos/owner/repo/releases",
+                "https://github.com/owner/repo/archive/refs/tags/v1.zip",
+                "https://github.com/owner/repo/releases/download/v1/Driver.zip?token=1",
+                "https://github.com/owner/repo/releases/download/v1/Driver.zip#fragment",
+                "https://github.com/owner/repo/releases/download/v1/Driver\\Driver.zip",
+                "https://user@github.com/owner/repo/releases/download/v1/Driver.zip",
+                "https://github.com/owner/../releases/download/v1/Driver.zip",
+                "file:///tmp/Driver.zip"
+        )) {
+            assertFailure("INVALID_ARGUMENT", () -> DriverHelper.validateInitialDownloadUri(value));
+        }
+    }
+
+    @Test
+    public void acceptsGitHubAssetRedirectOverHttps() throws Exception {
+        URI initial = URI.create("https://github.com/owner/repo/releases/download/v1/Driver.zip");
+        URI target = DriverHelper.resolveDownloadRedirect(
+                initial,
+                "https://release-assets.githubusercontent.com/assets/Driver.zip?token=abc");
+
+        assertEquals("release-assets.githubusercontent.com", target.getHost());
+        assertEquals("token=abc", target.getRawQuery());
+    }
+
+    @Test
+    public void rejectsUnsafeDownloadRedirects() throws Exception {
+        URI initial = URI.create("https://github.com/owner/repo/releases/download/v1/Driver.zip");
+        for (String location : Arrays.asList(
+                "http://release-assets.githubusercontent.com/assets/Driver.zip",
+                "https://evil.example/assets/Driver.zip",
+                "https://githubusercontent.com.evil.example/assets/Driver.zip",
+                "https://user@release-assets.githubusercontent.com/assets/Driver.zip",
+                "file:///tmp/Driver.zip",
+                ""
+        )) {
+            assertFailure("TRANSFER_FAILED", () -> DriverHelper.resolveDownloadRedirect(initial, location));
+        }
+    }
+
+    @Test
+    public void writesExactDownloadSizeAndMovesAtomically() throws Exception {
+        Path drivers = temporaryFolder.newFolder("download-drivers").toPath();
+        Path partial = drivers.resolve(".download-a1.zip.part");
+        Path finalZip = drivers.resolve(".download-a1.zip");
+        byte[] bytes = new byte[]{1, 2, 3, 4, 5};
+
+        DriverHelper.saveDownloadedStream(
+                new ByteArrayInputStream(bytes), bytes.length, partial, finalZip);
+
+        assertArrayEquals(bytes, Files.readAllBytes(finalZip));
+        assertFalse(Files.exists(partial));
+    }
+
+    @Test
+    public void rejectsShortOversizedAndExistingDownloads() throws Exception {
+        Path drivers = temporaryFolder.newFolder("download-failure").toPath();
+        Path partial = drivers.resolve(".download-a1.zip.part");
+        Path finalZip = drivers.resolve(".download-a1.zip");
+
+        assertFailure("TRANSFER_FAILED", () -> DriverHelper.saveDownloadedStream(
+                new ByteArrayInputStream(new byte[]{1, 2}), 3, partial, finalZip));
+        assertFalse(Files.exists(partial));
+        assertFalse(Files.exists(finalZip));
+
+        assertFailure("TRANSFER_FAILED", () -> DriverHelper.saveDownloadedStream(
+                new ByteArrayInputStream(new byte[]{1, 2, 3, 4}), 3, partial, finalZip));
+        assertFalse(Files.exists(partial));
+        assertFalse(Files.exists(finalZip));
+
+        Files.write(finalZip, new byte[]{9});
+        assertFailure("STORAGE_ERROR", () -> DriverHelper.saveDownloadedStream(
+                new ByteArrayInputStream(new byte[]{1, 2, 3}), 3, partial, finalZip));
+        assertArrayEquals(new byte[]{9}, Files.readAllBytes(finalZip));
+        assertFalse(Files.exists(partial));
+    }
+
+    @Test
+    public void rejectsOutOfRangeDownloadSize() throws Exception {
+        Path drivers = temporaryFolder.newFolder("download-size").toPath();
+        String url = "https://github.com/owner/repo/releases/download/v1/Driver.zip";
+
+        assertFailure("INVALID_ARGUMENT", () -> DriverHelper.download(url, drivers, "a1", 0));
+        assertFailure("LIMIT_EXCEEDED", () -> DriverHelper.download(
+                url, drivers, "a1", 512L * 1024 * 1024 + 1));
     }
 
     private static List<RawEntry> validEntries() {
@@ -241,7 +349,7 @@ public final class DriverPathHelperTest {
                                        List<RawEntry> entries, String expectedCode) throws Exception {
         Path zip = shared.resolve(nonce + ".zip");
         writeZip(zip, entries);
-        assertFailure(expectedCode, () -> DriverPathHelper.prepareArchive(zip, drivers, nonce, shared));
+        assertFailure(expectedCode, () -> DriverHelper.stageArchive(zip, drivers, nonce));
         assertDirectoryEmpty(drivers);
     }
 
@@ -249,7 +357,7 @@ public final class DriverPathHelperTest {
         try {
             action.run();
             fail("Expected helper failure " + expectedCode);
-        } catch (DriverPathHelper.HelperException error) {
+        } catch (DriverHelper.HelperException error) {
             assertEquals(expectedCode, error.code);
         }
     }
@@ -260,22 +368,22 @@ public final class DriverPathHelperTest {
         }
     }
 
-    private static List<String> display(List<DriverPathHelper.PathEntry> entries) {
+    private static List<String> display(List<DriverHelper.PathEntry> entries) {
         java.util.ArrayList<String> names = new java.util.ArrayList<>();
-        for (DriverPathHelper.PathEntry entry : entries) {
+        for (DriverHelper.PathEntry entry : entries) {
             names.add(entry.name + (entry.directory ? "/" : ""));
         }
         return names;
     }
 
-    private static List<String> fileNames(List<DriverPathHelper.PreparedFile> files) {
+    private static List<String> fileNames(List<DriverHelper.StagedFile> files) {
         java.util.ArrayList<String> names = new java.util.ArrayList<>();
-        for (DriverPathHelper.PreparedFile file : files) names.add(file.name);
+        for (DriverHelper.StagedFile file : files) names.add(file.name);
         return names;
     }
 
-    private static String fileHash(List<DriverPathHelper.PreparedFile> files, String name) {
-        for (DriverPathHelper.PreparedFile file : files) if (file.name.equals(name)) return file.sha256;
+    private static String fileHash(List<DriverHelper.StagedFile> files, String name) {
+        for (DriverHelper.StagedFile file : files) if (file.name.equals(name)) return file.sha256;
         return null;
     }
 

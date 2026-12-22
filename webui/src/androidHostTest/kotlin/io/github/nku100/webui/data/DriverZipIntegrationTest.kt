@@ -34,11 +34,11 @@ class DriverZipIntegrationTest {
                 val output = process.inputStream.bufferedReader().readText()
                 ShellResult(process.waitFor(), output, "")
             }
-            val prepared = DriverPreparedImport("b".repeat(64),
+            val staged = DriverStagedImport("b".repeat(64),
                 listOf(DriverFileInfo("meta.json", true), DriverFileInfo("libtest.so", true)),
                 DriverRepository.parseMeta(meta.decodeToString()),
                 mapOf("meta.json" to Sha256.digestHex(meta), "libtest.so" to Sha256.digestHex(library)), stageName)
-            val result = DriverRepository.publishPrepared(prepared, 1L, execute)
+            val result = DriverRepository.publishStaged(staged, 1L, execute)
             assertEquals(DriverArchiveError.STORAGE_ERROR, assertIs<DriverImportResult.Rejected>(result).error)
             assertEquals("[]", index.readText())
             assertEquals(listOf("index.json"), target.listFiles()!!.map { it.name })
@@ -72,11 +72,11 @@ class DriverZipIntegrationTest {
                 val output = process.inputStream.bufferedReader().readText()
                 ShellResult(process.waitFor(), output, "")
             }
-            val prepared = DriverPreparedImport("a".repeat(64),
+            val staged = DriverStagedImport("a".repeat(64),
                 listOf(DriverFileInfo("meta.json", true), DriverFileInfo("libtest.so", true)),
                 DriverRepository.parseMeta(meta.decodeToString()),
                 mapOf("meta.json" to Sha256.digestHex(meta), "libtest.so" to Sha256.digestHex(library)), stageName)
-            val result = DriverRepository.publishPrepared(prepared, 1L, execute)
+            val result = DriverRepository.publishStaged(staged, 1L, execute)
             val accepted = assertIs<DriverImportResult.Accepted>(result)
             assertContentEquals(library, File(target, "${accepted.driver.driverId}/libtest.so").readBytes())
             assertEquals(0, commands.count { it.contains("base64 -d") && it.contains(".stage-") })
@@ -111,9 +111,9 @@ class DriverZipIntegrationTest {
                     File(stage, entry.path).writeBytes(bytes)
                     entry.path to bytes
                 }
-                val prepared = DriverPreparedImport(hash, entries, metadata,
+                val staged = DriverStagedImport(hash, entries, metadata,
                     stagedFiles.mapValues { Sha256.digestHex(it.value) }, stageName)
-                val result = DriverRepository.publishPrepared(prepared, 1L, execute)
+                val result = DriverRepository.publishStaged(staged, 1L, execute)
                 val accepted = assertIs<DriverImportResult.Accepted>(result)
                 assertEquals("arm64-v8a", accepted.driver.abi)
                 val published = File(target, accepted.driver.driverId)
