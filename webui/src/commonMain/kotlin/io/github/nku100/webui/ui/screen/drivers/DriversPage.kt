@@ -667,6 +667,7 @@ private fun RepositorySourceItem(
     onToggle: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val repositoryKey = DriverSources.identity(repository) ?: repository.lowercase()
     val subtitle = when {
         releaseState?.isLoading == true -> stringResource(Res.string.driver_release_loading)
         releaseState?.hasError == true -> stringResource(Res.string.driver_repository_retry_hint)
@@ -692,17 +693,30 @@ private fun RepositorySourceItem(
     }
 
     BasicComponent(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("driver-repository-row-$repositoryKey"),
+        onClick = onToggle,
+        onClickLabel = stringResource(
+            if (isExpanded) Res.string.driver_release_collapse else Res.string.driver_release_expand,
+        ),
+        role = Role.Button,
+        enabled = isEnabled,
         endActions = {
-            IconButton(onClick = onToggle, enabled = isEnabled, minWidth = 42.dp, minHeight = 42.dp, cornerRadius = 21.dp) {
+            Box(modifier = Modifier.size(42.dp), contentAlignment = Alignment.Center) {
                 Icon(
                     if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     modifier = Modifier.size(20.dp),
                     tint = colorScheme.primary,
-                    contentDescription = stringResource(if (isExpanded) Res.string.driver_release_collapse else Res.string.driver_release_expand),
+                    contentDescription = null,
                 )
             }
-            IconButton(onClick = onDelete, enabled = isEnabled, minWidth = 42.dp, minHeight = 42.dp, cornerRadius = 21.dp) {
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.testTag("driver-repository-delete-$repositoryKey"),
+                enabled = isEnabled,
+                minWidth = 42.dp,
+                minHeight = 42.dp,
+                cornerRadius = 21.dp,
+            ) {
                 Icon(
                     MiuixIcons.Symbol.Delete.toImageVector(),
                     modifier = Modifier.size(20.dp),
