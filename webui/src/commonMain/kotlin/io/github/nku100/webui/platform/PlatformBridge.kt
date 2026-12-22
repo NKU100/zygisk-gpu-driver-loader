@@ -10,6 +10,15 @@ import io.github.nku100.webui.data.DriverInfo
 data class ShellResult(val errno: Int, val stdout: String, val stderr: String)
 
 /**
+ * Result of a bounded HTTP text request.
+ */
+data class HttpTextResponse(
+    val statusCode: Int,
+    val text: String,
+    val error: String? = null,
+)
+
+/**
  * Represents a package (app) on the device.
  * [iconModel] is platform-specific: a URI string on wasmJs, a Bitmap/Drawable on Android.
  */
@@ -55,8 +64,8 @@ expect object PlatformBridge {
     suspend fun deleteDriver(driverId: String): DriverDeleteResult
     /** Execute a shell command with root privileges. */
     suspend fun exec(command: String): ShellResult
-    /** Execute a Release metadata request without waiting on the WebView JavaScript bridge. */
-    suspend fun execReleaseRequest(command: String): ShellResult
+    /** Fetch GitHub Release metadata without relying on external shell tools. */
+    suspend fun fetchReleaseMetadata(url: String, maxBytes: Long, timeoutMillis: Long): HttpTextResponse
     /** Execute archive validation and extraction with an extended timeout. */
     suspend fun execDriverImport(command: String): ShellResult
     fun currentTimeMillis(): Long

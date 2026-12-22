@@ -1,6 +1,7 @@
 package io.github.nku100.webui.data
 
 import androidx.compose.runtime.Immutable
+import io.github.nku100.webui.platform.HttpTextResponse
 import io.github.nku100.webui.platform.PlatformBridge
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -30,6 +31,8 @@ data class DriverRelease(
 
 object DriverSources {
     const val MAX_ARCHIVE_BYTES = 512L * 1024 * 1024
+    private const val MAX_RELEASE_RESPONSE_BYTES = 5L * 1024 * 1024
+    private const val RELEASE_REQUEST_TIMEOUT_MILLIS = 45_000L
     private val json = Json { ignoreUnknownKeys = true }
 
     val defaults = listOf(
@@ -81,19 +84,23 @@ object DriverSources {
         "https://api.github.com/repos/$it/releases?per_page=30"
     }
 
-    suspend fun fetchReleases(repository: String): List<DriverRelease> {
+    suspend fun fetchReleases(repository: String): List<DriverRelease> =
+        fetchReleases(repository, PlatformBridge::fetchReleaseMetadata)
+
+    internal suspend fun fetchReleases(
+        repository: String,
+        fetch: suspend (url: String, maxBytes: Long, timeoutMillis: Long) -> HttpTextResponse,
+    ): List<DriverRelease> {
         val url = releasesApiUrl(repository) ?: throw IllegalArgumentException("Invalid GitHub repository")
-        val command = "if command -v curl >/dev/null 2>&1; then " +
-            "curl --fail --location --silent --show-error --connect-timeout 15 --max-time 45 " +
-            "--max-filesize 5242880 --header 'Accept: application/vnd.github+json' " +
-            "--user-agent 'GPU-Driver-Loader' ${quote(url)}; " +
-            "elif command -v wget >/dev/null 2>&1; then wget -q -T 45 -O - ${quote(url)}; " +
-            "else exit 127; fi"
-        val result = PlatformBridge.execReleaseRequest(command)
-        if (result.errno != 0 || !result.stdout.trimStart().startsWith("[")) {
-            throw IllegalStateException(result.stderr.ifBlank { "GitHub releases could not be loaded" })
+        val response = fetch(url, MAX_RELEASE_RESPONSE_BYTES, RELEASE_REQUEST_TIMEOUT_MILLIS)
+        response.error?.let { throw IllegalStateException(it) }
+        if (response.statusCode !in 200..299) {
+            throw IllegalStateException("GitHub releases returned HTTP ${response.statusCode}")
         }
-        return parseReleases(repository, result.stdout)
+        if (!response.text.trimStart().startsWith("[")) {
+            throw IllegalStateException("GitHub releases could not be loaded")
+        }
+        return parseReleases(repository, response.text)
     }
 
     fun parseReleases(repository: String, content: String): List<DriverRelease> {
@@ -138,8 +145,6 @@ object DriverSources {
             }.getOrNull()
         }
     }
-
-    private fun quote(value: String): String = "'${value.replace("'", "'\\''")}'"
 
     private fun isSupportedAssetName(name: String): Boolean =
         name.endsWith(".zip", ignoreCase = true) &&

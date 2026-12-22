@@ -82,7 +82,7 @@ Filter device logs to the relevant process and time window. When environment det
 
 | expect | Android APK | wasmJs / KernelSU WebView |
 |--------|-------------|---------------------------|
-| `PlatformBridge` | Root shell, native PackageManager, file I/O through root shell | Raw `window.ksu.exec`, `spawn`, `toast`, `pm()` v1, `io()` v1 with 64 KiB Base64 chunks |
+| `PlatformBridge` | Root shell, native `HttpURLConnection`, native PackageManager, file I/O through root shell | Raw `window.ksu.exec`, WebView `fetch`, `toast`, `pm()` v1, `io()` v1 with 64 KiB Base64 chunks |
 | `preparePlatformHost` | Always supported | Validates `exec`, `toast`, `enableEdgeToEdge`, `pm().version()`, `io().version()` before enabling edge-to-edge and creating the viewport |
 | `PlatformInsets` | Compose `WindowInsets` | Observes `--safe-area-inset-top/bottom` through root style mutations and resize events |
 | `PlatformBackDispatcher` | Single root `NavigationBackHandler` | `location.hash` history guards sized to pending back depth, with one hashchange dispatcher |

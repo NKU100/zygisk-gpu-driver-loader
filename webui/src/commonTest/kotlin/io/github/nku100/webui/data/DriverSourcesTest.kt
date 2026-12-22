@@ -1,7 +1,10 @@
 package io.github.nku100.webui.data
 
+import io.github.nku100.webui.platform.HttpTextResponse
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -59,5 +62,49 @@ class DriverSourcesTest {
         assertEquals(1, releases.size)
         assertEquals("v1", releases.single().tag)
         assertEquals(listOf("Turnip.zip"), releases.single().assets.map { it.name })
+    }
+
+    @Test
+    fun fetchReleasesUsesBoundedDirectRequestAndParsesPayload() = runTest {
+        val json = """[
+          {"tag_name":"v2","name":"Release two","draft":false,"prerelease":false,"published_at":"2026-10-02T00:00:00Z","body":"notes","assets":[
+            {"name":"Driver.zip","size":456,"browser_download_url":"https://github.com/owner/repo/releases/download/v2/Driver.zip"}
+          ]}
+        ]"""
+        var requestedUrl = ""
+        var requestedMaxBytes = 0L
+        var requestedTimeout = 0L
+
+        val releases = DriverSources.fetchReleases("owner/repo") { url, maxBytes, timeoutMillis ->
+            requestedUrl = url
+            requestedMaxBytes = maxBytes
+            requestedTimeout = timeoutMillis
+            HttpTextResponse(200, json)
+        }
+
+        assertEquals("https://api.github.com/repos/owner/repo/releases?per_page=30", requestedUrl)
+        assertEquals(5L * 1024 * 1024, requestedMaxBytes)
+        assertEquals(45_000L, requestedTimeout)
+        assertEquals("v2", releases.single().tag)
+        assertEquals(listOf("Driver.zip"), releases.single().assets.map { it.name })
+    }
+
+    @Test
+    fun fetchReleasesSurfacesTransportAndHttpFailures() = runTest {
+        assertFailsWith<IllegalStateException> {
+            DriverSources.fetchReleases("owner/repo") { _, _, _ ->
+                HttpTextResponse(0, "", "Failed to fetch")
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            DriverSources.fetchReleases("owner/repo") { _, _, _ ->
+                HttpTextResponse(403, """{"message":"API rate limit exceeded"}""")
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            DriverSources.fetchReleases("owner/repo") { _, _, _ ->
+                HttpTextResponse(200, """{"message":"not an array"}""")
+            }
+        }
     }
 }

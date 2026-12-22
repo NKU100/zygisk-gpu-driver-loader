@@ -11,6 +11,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.TimeUnit
 
 actual val isAndroidPlatform: Boolean = true
@@ -26,6 +30,8 @@ actual fun openUrl(url: String) {
 }
 
 actual object PlatformBridge {
+    private const val ERROR_BODY_LIMIT_BYTES = 4096L
+
     // Set by the Activity on creation
     var appContext: Context? = null
     var toastCallback: ((String) -> Unit)? = null
@@ -40,7 +46,48 @@ actual object PlatformBridge {
 
     actual suspend fun exec(command: String): ShellResult = executeRootCommand(command, 60)
 
-    actual suspend fun execReleaseRequest(command: String): ShellResult = executeRootCommand(command, 60)
+    actual suspend fun fetchReleaseMetadata(
+        url: String,
+        maxBytes: Long,
+        timeoutMillis: Long,
+    ): HttpTextResponse = withContext(Dispatchers.IO) {
+        if (!url.startsWith("https://", ignoreCase = true)) {
+            return@withContext HttpTextResponse(0, "", "Only HTTPS URLs are supported")
+        }
+        val connection = try {
+            (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMillis.coerceIn(1L, 15_000L).toInt()
+                readTimeout = timeoutMillis.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "GPU-Driver-Loader")
+            }
+        } catch (error: Exception) {
+            return@withContext HttpTextResponse(0, "", error.message ?: "Invalid URL")
+        }
+        try {
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val limit = if (status in 200..299) maxBytes else ERROR_BODY_LIMIT_BYTES
+            if (stream == null) {
+                return@withContext HttpTextResponse(
+                    statusCode = status,
+                    text = "",
+                    error = if (status in 200..299) "Response body unavailable" else null,
+                )
+            }
+            val body = stream.use { readBounded(it, limit) }
+                ?: return@withContext HttpTextResponse(status, "", "Response exceeds size limit")
+            HttpTextResponse(status, body.decodeToString(), null)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            HttpTextResponse(0, "", error.message ?: "Request failed")
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     actual suspend fun execDriverImport(command: String): ShellResult = executeRootCommand(command, 5 * 60)
 
@@ -71,6 +118,19 @@ actual object PlatformBridge {
             throw e
         } catch (e: Exception) {
             ShellResult(-1, "", e.message ?: "Failed to execute su")
+        }
+    }
+
+    private fun readBounded(input: InputStream, maxBytes: Long): ByteArray? {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) return output.toByteArray()
+            total += read
+            if (total > maxBytes) return null
+            output.write(buffer, 0, read)
         }
     }
 
