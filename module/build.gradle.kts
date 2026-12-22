@@ -23,7 +23,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-abstract class ExtractDriverImportDex : DefaultTask() {
+abstract class ExtractDriverHelperDex : DefaultTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val apkDirectory: DirectoryProperty
@@ -42,11 +42,11 @@ abstract class ExtractDriverImportDex : DefaultTask() {
             val dexEntries = apk.entries().asSequence()
                 .filter { it.name.matches(Regex("classes(\\d*)\\.dex")) }
                 .toList()
-            val helperDescriptor = "Lio/github/nku100/gpudriver/importer/DriverPathHelper;"
+            val helperDescriptor = "Lio/github/nku100/gpudriver/DriverHelper;"
                 .toByteArray(Charsets.UTF_8)
             val dex = dexEntries.singleOrNull { entry ->
                 apk.getInputStream(entry).use { input -> input.readBytes().containsSequence(helperDescriptor) }
-            } ?: throw GradleException("APK must contain exactly one DEX shard with DriverPathHelper")
+            } ?: throw GradleException("APK must contain exactly one DEX shard with DriverHelper")
             val output = dexFile.get().asFile
             output.parentFile.mkdirs()
             apk.getInputStream(dex).use { input ->
@@ -151,19 +151,19 @@ androidComponents.onVariants { variant ->
     }
     val versionCode = commitCount
 
-    val extractDriverImportDexTask = tasks.register<ExtractDriverImportDex>(
-        "extractDriverImportDex$variantCapped"
+    val extractDriverHelperDexTask = tasks.register<ExtractDriverHelperDex>(
+        "extractDriverHelperDex$variantCapped"
     ) {
         dependsOn("assemble$variantCapped")
         apkDirectory.set(variant.artifacts.get(SingleArtifact.APK))
-        dexFile.set(layout.buildDirectory.file("intermediates/driver-importer/$variantLowered/driver-importer.dex"))
+        dexFile.set(layout.buildDirectory.file("intermediates/driver-helper/$variantLowered/driver-helper.dex"))
     }
 
     val prepareModuleFilesTask = tasks.register<Sync>("prepareModuleFiles$variantCapped") {
         group = "module"
-        dependsOn("assemble$variantCapped", ":webui:buildWebUI", extractDriverImportDexTask)
+        dependsOn("assemble$variantCapped", ":webui:buildWebUI", extractDriverHelperDexTask)
         into(moduleDir)
-        from(extractDriverImportDexTask.flatMap { it.dexFile })
+        from(extractDriverHelperDexTask.flatMap { it.dexFile })
         // Declare inputs so Gradle invalidates cache when values change
         inputs.property("moduleId", moduleId)
         inputs.property("moduleName", moduleName)

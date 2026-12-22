@@ -27,7 +27,7 @@ enum class DriverPathError { INVALID_PATH, ACCESS_DENIED, STORAGE_ERROR }
 
 class DriverPathException(val error: DriverPathError) : Exception(error.name)
 
-data class DriverPreparedImport(
+data class DriverStagedImport(
     val archiveSha256: String,
     val entries: List<DriverFileInfo>,
     val metaJson: Map<String, String>,

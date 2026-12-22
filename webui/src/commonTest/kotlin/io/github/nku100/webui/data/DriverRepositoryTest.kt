@@ -44,11 +44,11 @@ class DriverRepositoryTest {
     }
 
     @Test
-    fun parsesPrepareProtocolAndRejectsTruncatedRecords() {
+    fun parsesStageProtocolAndRejectsTruncatedRecords() {
         val meta = "{\"name\":\"Turnip\",\"libraryName\":\"libvk.so\",\"abi\":\"arm64-v8a\"}"
         val hash = "a".repeat(64)
         val output = listOf(
-            "DRIVER_IMPORT_V1\tOK\tPREPARE",
+            "DRIVER_IMPORT_V1\tOK\tSTAGE",
             "ARCHIVE\t$hash",
             "META\t${Base64.encode(meta.encodeToByteArray())}",
             "ENTRY\t${Base64.encode("meta.json".encodeToByteArray())}\t1\t0",
@@ -58,14 +58,14 @@ class DriverRepositoryTest {
             "STAGE\t.stage-abc123",
         ).joinToString("\n")
 
-        val prepared = DriverRepository.parsePreparedProtocol(output)
+        val staged = DriverRepository.parseStagedProtocol(output)
 
-        assertEquals(hash, prepared.archiveSha256)
-        assertEquals("Turnip", prepared.metaJson["name"])
-        assertEquals(setOf("meta.json", "libvk.so"), prepared.fileHashes.keys)
-        assertEquals(".stage-abc123", prepared.stageName)
+        assertEquals(hash, staged.archiveSha256)
+        assertEquals("Turnip", staged.metaJson["name"])
+        assertEquals(setOf("meta.json", "libvk.so"), staged.fileHashes.keys)
+        assertEquals(".stage-abc123", staged.stageName)
         assertFailsWith<DriverStoreException> {
-            DriverRepository.parsePreparedProtocol(output.substringBeforeLast("\n"))
+            DriverRepository.parseStagedProtocol(output.substringBeforeLast("\n"))
         }
     }
 
@@ -89,7 +89,7 @@ class DriverRepositoryTest {
         runSuspend {
             DriverRepository.importDriverZip("/storage/emulated/0/Turnip.zip", 1L) { command ->
                 commands += command
-                if (command.contains("DriverPathHelper")) {
+                if (command.contains("DriverHelper")) {
                     io.github.nku100.webui.platform.ShellResult(-1, "", "timeout")
                 } else {
                     io.github.nku100.webui.platform.ShellResult(0, "", "")
@@ -102,7 +102,8 @@ class DriverRepositoryTest {
         assertTrue(Regex("\\.stage-[0-9a-f]+").containsMatchIn(cleanup[1]))
         assertContains(cleanup[0], ".snapshot-")
         assertFalse(cleanup.any { it == "rm -rf '/data/adb/${io.github.nku100.webui.ModuleInfo.MODULE_ID}/drivers'" })
-        assertEquals(1, commands.count { it.contains("DriverPathHelper") })
+        assertEquals(1, commands.count { it.contains("DriverHelper") })
+        assertTrue(commands.single { it.contains("DriverHelper") }.contains("'stage'"))
     }
 
     @Test
@@ -178,8 +179,8 @@ class DriverRepositoryTest {
         val libraryName = "lib${"x".repeat(100)}.so"
         var result: DriverImportResult? = null
         runSuspend {
-            result = DriverRepository.publishPrepared(
-                DriverPreparedImport(
+            result = DriverRepository.publishStaged(
+                DriverStagedImport(
                     "a".repeat(64),
                     listOf(DriverFileInfo("meta.json", true), DriverFileInfo(libraryName, true)),
                     mapOf("libraryName" to libraryName, "abi" to "arm64-v8a"),

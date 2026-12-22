@@ -27,44 +27,68 @@ import kotlin.js.Promise
 """)
 private external fun ksuExecJs(command: String, options: JsAny): Promise<JsAny>
 
-// spawn enqueues the shell job before returning; the legacy exec bridge waits for completion.
 @JsFun("""
-(command) => new Promise((resolve, reject) => {
-    const name = '__ksu_release_' + Math.random().toString(36).slice(2);
-    let stdout = '', stderr = '', completed = false, oversized = false;
-    const finish = (errno) => {
-        if (completed) return;
-        completed = true;
-        clearTimeout(timer);
-        resolve({ errno: oversized ? 1 : errno, stdout: stdout, stderr: oversized ? 'Release response exceeds size limit' : stderr });
-        setTimeout(() => { delete window[name]; }, 1000);
-    };
-    const timer = setTimeout(() => finish(124), 60000);
-    window[name] = {
-        stdout: { emit: (event, data) => {
-            if (completed || event !== 'data') return;
-            if (stdout.length + data.length > 5242880) oversized = true;
-            else if (!oversized) stdout += data + '\n';
-        } },
-        stderr: { emit: (event, data) => {
-            if (!completed && event === 'data' && stderr.length < 65536) stderr += data + '\n';
-        } },
-        emit: (event, value) => {
-            if (event === 'exit') finish(value);
-            else if (event === 'error') finish(value.exitCode || 1);
+(url, maxBytes, timeoutMillis) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMillis);
+    return fetch(url, {
+        method: 'GET',
+        headers: { 'Accept': 'application/vnd.github+json' },
+        signal: controller.signal,
+        redirect: 'follow'
+    }).then(async (response) => {
+        if (!response.ok) {
+            let detail = '';
+            try { detail = (await response.text()).slice(0, 4096); } catch (_) {}
+            return { statusCode: response.status, text: detail, error: '' };
         }
-    };
-    try {
-        ksu.spawn(command, '', '{}', name);
-    } catch (error) {
-        completed = true;
+        if (!response.body || typeof response.body.getReader !== 'function') {
+            const buffer = await response.arrayBuffer();
+            if (buffer.byteLength > maxBytes) {
+                return { statusCode: response.status, text: '', error: 'Response exceeds size limit' };
+            }
+            return { statusCode: response.status, text: new TextDecoder('utf-8').decode(buffer), error: '' };
+        }
+        const reader = response.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > maxBytes) {
+                try { await reader.cancel(); } catch (_) {}
+                return { statusCode: response.status, text: '', error: 'Response exceeds size limit' };
+            }
+            chunks.push(value);
+        }
+        const bytes = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+        }
+        return { statusCode: response.status, text: new TextDecoder('utf-8').decode(bytes), error: '' };
+    }).catch((error) => {
+        const message = error && error.name === 'AbortError'
+            ? 'Request timed out'
+            : String((error && error.message) || error);
+        return { statusCode: 0, text: '', error: message };
+    }).finally(() => {
         clearTimeout(timer);
-        delete window[name];
-        reject(error);
-    }
-})
+    });
+}
 """)
-private external fun ksuReleaseRequestJs(command: String): Promise<JsAny>
+private external fun fetchReleaseMetadataJs(url: String, maxBytes: Int, timeoutMillis: Int): Promise<JsAny>
+
+@JsFun("(response) => response.statusCode")
+private external fun getHttpStatusCode(response: JsAny): Int
+
+@JsFun("(response) => response.text")
+private external fun getHttpText(response: JsAny): String
+
+@JsFun("(response) => response.error")
+private external fun getHttpError(response: JsAny): String
 
 // Empty JS object for default exec options
 @JsFun("() => ({})")
@@ -207,9 +231,23 @@ actual fun preparePlatformHost(): HostSupport {
 actual fun openUrl(url: String) = openUrlJs(url)
 
 actual object PlatformBridge {
-    actual suspend fun execReleaseRequest(command: String): ShellResult {
-        val result = ksuReleaseRequestJs(command).await<JsAny>()
-        return ShellResult(getErrno(result), getStdout(result), getStderr(result))
+    actual suspend fun fetchReleaseMetadata(
+        url: String,
+        maxBytes: Long,
+        timeoutMillis: Long,
+    ): HttpTextResponse {
+        if (!url.startsWith("https://", ignoreCase = true)) {
+            return HttpTextResponse(0, "", "Only HTTPS URLs are supported")
+        }
+        if (maxBytes !in 1..Int.MAX_VALUE.toLong() || timeoutMillis !in 1..Int.MAX_VALUE.toLong()) {
+            return HttpTextResponse(0, "", "Invalid request limits")
+        }
+        val result = fetchReleaseMetadataJs(url, maxBytes.toInt(), timeoutMillis.toInt()).await<JsAny>()
+        return HttpTextResponse(
+            statusCode = getHttpStatusCode(result),
+            text = getHttpText(result),
+            error = getHttpError(result).takeIf { it.isNotEmpty() },
+        )
     }
 
     actual suspend fun execDriverImport(command: String): ShellResult = exec(command)

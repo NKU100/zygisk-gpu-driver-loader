@@ -57,10 +57,10 @@ ui_print "- Extracting module files"
 extract "$ZIPFILE" 'module.prop'     "$MODPATH"
 extract "$ZIPFILE" 'post-fs-data.sh' "$MODPATH"
 extract "$ZIPFILE" 'service.sh'      "$MODPATH"
-extract "$ZIPFILE" 'driver-importer.dex' "$MODPATH"
-if [ ! -f "$MODPATH/driver-importer.dex" ]; then
+extract "$ZIPFILE" 'driver-helper.dex' "$MODPATH"
+if [ ! -f "$MODPATH/driver-helper.dex" ]; then
   ui_print "*********************************************************"
-  ui_print "! Unable to extract driver-importer.dex!"
+  ui_print "! Unable to extract driver-helper.dex!"
   ui_print "! This zip may be corrupted, please try downloading again"
   abort    "*********************************************************"
 fi

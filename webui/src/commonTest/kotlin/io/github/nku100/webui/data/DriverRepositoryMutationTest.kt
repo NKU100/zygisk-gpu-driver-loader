@@ -128,7 +128,7 @@ class DriverRepositoryMutationTest {
     }
 
     @Test
-    fun publishesPreparedFilesWithoutBase64Writes() {
+    fun publishesStagedFilesWithoutBase64Writes() {
         val shell = InMemoryRootShell()
         val library = arm64ElfHeader() + byteArrayOf(3, 5, 7)
 
@@ -140,7 +140,7 @@ class DriverRepositoryMutationTest {
     }
 
     @Test
-    fun duplicatePreparedImportPreservesStoredRecord() {
+    fun duplicateStagedImportPreservesStoredRecord() {
         val shell = InMemoryRootShell()
         val first = assertIs<DriverImportResult.Accepted>(completed { publish(shell, 'a', 1234L) }).driver
 
@@ -154,25 +154,25 @@ class DriverRepositoryMutationTest {
     @Test
     fun stagedFileHashMismatchIsRejected() {
         val shell = InMemoryRootShell()
-        val prepared = prepared(shell, 'a', libraryBytes = arm64ElfHeader(), corruptLibraryHash = true)
+        val staged = staged(shell, 'a', libraryBytes = arm64ElfHeader(), corruptLibraryHash = true)
 
-        val result = completed { DriverRepository.publishPrepared(prepared, 1L, shell::exec) }
+        val result = completed { DriverRepository.publishStaged(staged, 1L, shell::exec) }
 
         assertEquals(DriverArchiveError.TRANSFER_FAILED, assertIs<DriverImportResult.Rejected>(result).error)
         assertTrue(shell.index().isEmpty())
-        assertFalse(shell.directories.any { it == "${shell.root}/${prepared.stageName}" })
+        assertFalse(shell.directories.any { it == "${shell.root}/${staged.stageName}" })
     }
 
     @Test
-    fun failedPreparedImportPreservesIndexAndBindings() {
+    fun failedStagedImportPreservesIndexAndBindings() {
         val shell = InMemoryRootShell()
         val existing = assertIs<DriverImportResult.Accepted>(completed { publish(shell, 'b', 4L) }).driver
         val config = ModuleConfig(packageSettings = mapOf("example.app" to PackageSettings(driverId = existing.driverId)))
         shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(config).encodeToByteArray()
-        val candidate = prepared(shell, 'a')
+        val candidate = staged(shell, 'a')
         shell.failOn = { it.startsWith("mv ") && it.endsWith("'${shell.root}/index.json'") }
 
-        val result = completed { DriverRepository.publishPrepared(candidate, 5L, shell::exec) }
+        val result = completed { DriverRepository.publishStaged(candidate, 5L, shell::exec) }
 
         assertEquals(DriverArchiveError.STORAGE_ERROR, assertIs<DriverImportResult.Rejected>(result).error)
         assertEquals(listOf(existing.driverId), shell.index().map { it.driverId })
@@ -184,13 +184,13 @@ class DriverRepositoryMutationTest {
     @Test
     fun failedIndexRenameRemovesOnlyOwnedStage() {
         val shell = InMemoryRootShell()
-        val candidate = prepared(shell, 'a')
+        val candidate = staged(shell, 'a')
         val unrelatedStage = "${shell.root}/.stage-deadbeef"
         shell.directories += unrelatedStage
         shell.files["$unrelatedStage/keep.txt"] = byteArrayOf(1, 2, 3)
         shell.failOn = { it.startsWith("mv ") && it.endsWith("'${shell.root}/index.json'") }
 
-        val result = completed { DriverRepository.publishPrepared(candidate, 1L, shell::exec) }
+        val result = completed { DriverRepository.publishStaged(candidate, 1L, shell::exec) }
 
         assertEquals(DriverArchiveError.STORAGE_ERROR, assertIs<DriverImportResult.Rejected>(result).error)
         assertFalse("${shell.root}/${candidate.stageName}" in shell.directories)
@@ -383,19 +383,19 @@ class DriverRepositoryMutationTest {
         extraLibraries: Map<String, ByteArray> = emptyMap(),
         pause: suspend () -> Unit = {},
     ): DriverImportResult {
-        val prepared = prepared(shell, suffix, libraryBytes, includeAbi, extraLibraries)
+        val staged = staged(shell, suffix, libraryBytes, includeAbi, extraLibraries)
         pause()
-        return DriverRepository.publishPrepared(prepared, importedAt, shell::exec)
+        return DriverRepository.publishStaged(staged, importedAt, shell::exec)
     }
 
-    private fun prepared(
+    private fun staged(
         shell: InMemoryRootShell,
         suffix: Char,
         libraryBytes: ByteArray = arm64ElfHeader(),
         includeAbi: Boolean = true,
         extraLibraries: Map<String, ByteArray> = emptyMap(),
         corruptLibraryHash: Boolean = false,
-    ): DriverPreparedImport {
+    ): DriverStagedImport {
         val library = "lib$suffix.so"
         val meta = """{"name":"Driver $suffix","libraryName":"$library"${if (includeAbi) ",\"abi\":\"arm64-v8a\"" else ""}}"""
         val metadata = mapOf("name" to "Driver $suffix", "libraryName" to library) +
@@ -405,7 +405,7 @@ class DriverRepositoryMutationTest {
         val stageName = shell.seedStage(contents)
         val hashes = contents.mapValues { Sha256.digestHex(it.value) }.toMutableMap()
         if (corruptLibraryHash) hashes[library] = "0".repeat(64)
-        return DriverPreparedImport(suffix.toString().repeat(64), entries, metadata, hashes, stageName)
+        return DriverStagedImport(suffix.toString().repeat(64), entries, metadata, hashes, stageName)
     }
 
     private fun accepted(suffix: Char): DriverInfo =
