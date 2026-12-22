@@ -74,7 +74,7 @@ class DriversController(
 
     fun openDriverZipPicker(): Job = scope.launch {
         val current = _state.value
-        if (current.isBusy || !current.canImport) return@launch
+        if (current.isBusy) return@launch
         _state.update {
             it.copy(
                 importError = null,
@@ -126,7 +126,7 @@ class DriversController(
 
     private suspend fun importDriverZip(path: String) {
         val current = _state.value
-        if (current.isBusy || !current.canImport) return
+        if (current.isBusy) return
         _state.update {
             it.copy(
                 isBusy = true,

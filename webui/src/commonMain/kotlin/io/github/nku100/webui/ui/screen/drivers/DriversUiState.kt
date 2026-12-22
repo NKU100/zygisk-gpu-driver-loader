@@ -129,7 +129,6 @@ data class DriverZipPickerState(
 @Immutable
 data class DriversUiState(
     val drivers: List<DriverInfo> = emptyList(),
-    val canImport: Boolean = true,
     val isBusy: Boolean = false,
     val listStatus: DriverListStatus = DriverListStatus.LOADING,
     val importError: DriverArchiveError? = null,

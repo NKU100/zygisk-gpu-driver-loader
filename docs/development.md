@@ -35,10 +35,9 @@ ARM64 原生构建会将 `module/src/main/cpp/patches/libadrenotools-hook-impl.p
 ```sh
 sh scripts/test-native.sh
 ./gradlew :module:testDebugUnitTest :webui:testAndroidHostTest
-./gradlew :webui:wasmJsBrowserTest
 ```
 
-wasmJs 测试需要可用的 Chrome，或通过 `CHROME_BIN` 指定兼容浏览器。浏览器不提供普通预览模式，也不能证明 root 桥接或驱动加载有效。
+浏览器预览和浏览器 UI 测试已移除。WebUI 交互请在真机 KernelSU WebView 和 AVD APK 上验证，相关步骤见“设备验收”。
 
 模块 ZIP 的安装脚本可在主机验证：
 

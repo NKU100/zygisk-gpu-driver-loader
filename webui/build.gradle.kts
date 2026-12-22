@@ -84,9 +84,6 @@ kotlin {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
         }
-        wasmJsTest.dependencies {
-            implementation(libs.compose.ui.test)
-        }
         androidMain.dependencies {
             implementation(compose.preview)
             implementation(libs.activity.compose)

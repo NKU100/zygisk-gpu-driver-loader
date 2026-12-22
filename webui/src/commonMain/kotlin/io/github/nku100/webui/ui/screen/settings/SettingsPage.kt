@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +39,6 @@ import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Info
-import top.yukonga.miuix.kmp.icon.symbol.MemoryFunction
 import top.yukonga.miuix.kmp.icon.symbol.Power
 import top.yukonga.miuix.kmp.icon.symbol.SystemUpdate
 import top.yukonga.miuix.kmp.icon.symbol.Theme
@@ -179,7 +180,7 @@ fun SettingsPage(
                         summary = stringResource(Res.string.drivers_settings_summary),
                         startAction = {
                             Icon(
-                                MiuixIcons.Symbol.MemoryFunction.toImageVector(),
+                                Icons.Rounded.Memory,
                                 modifier = Modifier.padding(end = 6.dp),
                                 contentDescription = stringResource(Res.string.drivers_title),
                                 tint = colorScheme.onBackground,
