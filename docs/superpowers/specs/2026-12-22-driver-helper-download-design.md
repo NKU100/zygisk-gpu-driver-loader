@@ -42,7 +42,7 @@
 | 暂存结果类型 | Java `StagedImport`，Kotlin `DriverStagedImport` |
 | 发布方法 | `publishStaged` |
 
-`ExtractDriverHelperDex` 从 APK 中定位包含 `Lio/github/nku100/gpudriver/DriverHelper;` 的 DEX 分片并复制为 `driver-helper.dex`。安装脚本提取并校验该文件。WebUI 通过 `CLASSPATH` 和 `/system/bin/app_process` 启动模块目录下的 `driver-helper.dex`。
+`ExtractDriverHelperDex` 从 APK 中定位包含 `Lio/github/nku100/gpudriver/DriverHelper;` 的 DEX 分片并复制为 `driver-helper.dex`。安装脚本提取并校验该文件。`list` 和 `stage` 优先通过 `dalvikvm64` 启动模块目录下的 `driver-helper.dex`，找不到时回退到 `/system/bin/app_process`。`download` 固定通过 `/system/bin/app_process` 启动。
 
 旧的 `DriverPathHelper`、`driver-importer.dex`、`prepare` 和 `prepare-download` 全部移除。WebUI 与 DEX 随同一个模块 ZIP 更新，不提供旧名称兼容层。
 
@@ -78,7 +78,7 @@
 
 下载命令只负责把字节写入模块私有目录，不解析或解压 ZIP。WebUI 沿用后台 shell runner 记录进程和状态文件，轮询 `.part` 大小显示进度，取消时终止下载进程并清理临时文件。DEX 进程退出码为 0 表示下载完成，非 0 表示失败。
 
-helper 必须通过 `app_process` 启动。裸 `dalvikvm64` 没有加载 Android Runtime 的 JNI，Conscrypt 在 HTTPS 握手初始化时会访问 `SystemProperties` 和 `NetworkSecurityPolicy` 并在 JNI 调用处失败；`app_process` 在 KernelSU root 上下文下可完成 DNS 解析、系统 CA 校验、HTTPS 请求和 GitHub 跨主机重定向。
+`download` 必须通过 `app_process` 启动。裸 `dalvikvm64` 没有加载 Android Runtime 的 JNI，Conscrypt 在 HTTPS 握手初始化时会访问 `SystemProperties` 和 `NetworkSecurityPolicy` 并在 JNI 调用处失败；`app_process` 在 KernelSU root 上下文下可完成 DNS 解析、系统 CA 校验、HTTPS 请求和 GitHub 跨主机重定向。
 
 ### `stage <zipPath> <driversRoot> <nonce>`
 
@@ -104,6 +104,22 @@ helper 必须通过 `app_process` 启动。裸 `dalvikvm64` 没有加载 Android
 成功时输出 `DRIVER_IMPORT_V1\tOK\tSTAGE`，并继续返回 `ARCHIVE`、`META`、`ENTRY`、`FILE` 和 `STAGE` 字段。失败时输出 `DRIVER_IMPORT_V1\tERROR\t<code>` 并以非 0 退出。
 
 无论成功或失败，`.snapshot-<nonce>.zip` 都会删除。失败时删除 `.stage-<nonce>`，成功时保留暂存目录交给 WebUI 发布。
+
+## 启动方式与取舍
+
+`list` 和 `stage` 只使用 `java.nio`、`java.util.zip`、`MessageDigest` 等纯 Java API，可以由 `dalvikvm64` 启动。WebUI 按以下顺序探测可执行文件，选择首个存在且可执行的候选，并通过 `exec ... -cp driver-helper.dex ...` 启动：
+
+- `/apex/com.android.art/bin/dalvikvm64`：Android 11 及更高版本将 ART 放入 `com.android.art` APEX。
+- `/apex/com.android.runtime/bin/dalvikvm64`：Android 10 将 ART 放入 `com.android.runtime` APEX。
+- `/system/bin/dalvikvm64`：Android 5–9 的 ART 二进制位置，Android 10 同时保留兼容符号链接。
+
+所有候选都不存在时回退到 `/system/bin/app_process`。`download` 继续固定使用 `app_process`。在 Android 17 arm64 设备上，`dalvikvm64` 启动 `list` 约 0.22–0.26 秒，`app_process` 约 1.1 秒；两者对同一驱动 ZIP 的 `stage` 输出和暂存文件一致。
+
+调研过但当前未采用的方案：
+
+- 系统 `ls`：经 `sh -c`/`su -c` 约 0.03–0.05 秒，但输出为按行文本。Android 8–13 与 Android 14/15 的 toybox 参数和转义行为不同，特殊文件名无法稳定解析，也不能检查符号链接真实路径是否越界。
+- toybox/BusyBox：toybox 没有 `unzip`，其 `wget` 未接入 Android 系统 CA 和主机名校验。BusyBox 的 `unzip`/`wget` 可裁剪，但无法直接满足严格 ZIP 校验和系统 CA HTTPS，还会引入 GPL 与 TLS 库维护成本。
+- 自建 C++ `list`：实测含 `su` 约 35 ms，但需要为 5 个 ABI 额外打包和执行原生程序。当前先复用现有 DEX，暂不增加原生程序维护。
 
 ## WebUI 编排与发布
 
@@ -136,6 +152,7 @@ helper 必须通过 `app_process` 启动。裸 `dalvikvm64` 没有加载 Android
 
 - `DriverHelperTest` 覆盖 `list`、`stage` 路径检查、快照、ZIP 安全校验、下载 URL 和大小检查、失败清理。
 - `DriverRepositoryTest` 和导入集成测试覆盖 `OK STAGE` 协议、下载启动、取消清理、预期 SHA-256 比对、重复导入和发布失败回滚。
+- `DriverRepositoryTest` 和 `DriverHelperLaunchTest` 覆盖 `list`/`stage` 优先使用 `dalvikvm64`、回退 `app_process`，以及 `download` 继续固定使用 `app_process`。
 - `DriverDownloadShellTest` 覆盖后台下载 runner、进度轮询、取消和状态文件，不再测试 `curl`/`wget` 命令生成。
 - 运行 `./gradlew :webui:testAndroidHostTest :webui-app:assembleDebug :module:zipRelease`，确认模块 ZIP 包含 `driver-helper.dex` 且不包含 `driver-importer.dex`。
 - 在 Redmi K70 Pro 的 KernelSU WebUI 验证多个仓库元数据加载、在线下载、进度显示、取消、导入、重复导入、损坏或超限文件和失败清理。
