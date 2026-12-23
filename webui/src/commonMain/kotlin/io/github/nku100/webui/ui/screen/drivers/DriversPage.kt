@@ -5,7 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,8 +25,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
@@ -36,8 +33,6 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -328,18 +323,13 @@ fun DriversPage(
                         if (bound) {
                             Text(stringResource(Res.string.driver_bound_will_reset), fontSize = 13.sp, color = colorScheme.onSurfaceVariantSummary)
                         }
-                        OutlinedButton(
-                            modifier = Modifier.fillMaxWidth().height(38.dp).testTag("driver-delete-entry"),
+                        DriverTextActionButton(
+                            text = stringResource(Res.string.delete_driver),
+                            modifier = Modifier.fillMaxWidth().testTag("driver-delete-entry"),
                             enabled = !state.isBusy,
                             onClick = { selectedDriverId = null; confirmDeleteId = driver.driverId },
-                            shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.error),
-                            border = BorderStroke(1.dp, colorScheme.error),
-                        ) {
-                            Icon(MiuixIcons.Symbol.Delete.toImageVector(), modifier = Modifier.size(20.dp), tint = colorScheme.error, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(Res.string.delete_driver), style = MiuixTheme.textStyles.body2, color = colorScheme.error)
-                        }
+                            destructive = true,
+                        )
                     }
                 }
             }
