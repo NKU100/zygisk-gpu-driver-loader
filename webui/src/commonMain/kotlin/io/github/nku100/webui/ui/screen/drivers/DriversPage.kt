@@ -1,6 +1,11 @@
 package io.github.nku100.webui.ui.screen.drivers
 
 import androidx.compose.animation.CapturedAnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,23 +40,34 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,6 +116,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import io.github.nku100.webui.generated.resources.*
+import kotlin.math.roundToInt
 
 @Composable
 fun DriversPage(
@@ -139,6 +156,17 @@ fun DriversPage(
     val scope = rememberCoroutineScope()
     val selectedDriver = state.drivers.firstOrNull { it.driverId == selectedDriverId }
     val pendingDelete = state.drivers.firstOrNull { it.driverId == confirmDeleteId }
+    val expandedRepositoryKey = state.expandedRepository?.let(DriverSources::identity)
+    val releaseHeights = remember { mutableStateMapOf<String, Int>() }
+    val releaseNotesExpanded = remember { mutableStateMapOf<String, Boolean>() }
+    val releaseNotesOverflow = remember { mutableStateMapOf<String, Boolean>() }
+    val repositoryPresentations = rememberRepositoryPresentations(
+        repositories = state.repositories,
+        expandedRepositoryKey = expandedRepositoryKey,
+        repositoryReleases = state.repositoryReleases,
+        releaseHeights = releaseHeights,
+        releaseNotesExpanded = releaseNotesExpanded,
+    )
 
     Scaffold(
         topBar = {
@@ -205,13 +233,43 @@ fun DriversPage(
                 }
                 state.repositories.forEachIndexed { repositoryIndex, repository ->
                     val repositoryKey = DriverSources.identity(repository) ?: repository.lowercase()
-                    val isExpanded = state.expandedRepository?.let(DriverSources::identity) == repositoryKey
+                    val presentation = repositoryPresentations[repositoryKey]
+                    val isExpanded = expandedRepositoryKey == repositoryKey
                     val releaseState = state.repositoryReleases[repositoryKey]
+                    val releaseContent = releaseState?.takeIf { it.isLoading || it.hasError || it.hasLoaded }
+                    val isLastRepository = repositoryIndex == state.repositories.lastIndex
+                    val lazyPresentation = presentation?.takeIf {
+                        it.useLazyContent && it.contentActive && releaseContent != null
+                    }
+                    val lazyLayout = lazyPresentation?.let { active ->
+                        if (active.idle) {
+                            val heights = active.liveHeights
+                            VisibleReleaseLayout(
+                                items = visibleReleaseItems(heights, heights.sum()),
+                                alpha = 1f,
+                            )
+                        } else {
+                            val heights = active.animationHeights
+                            val totalHeight = heights.sum()
+                            val visibleHeight = (active.heightFraction * totalHeight)
+                                .roundToInt()
+                                .coerceIn(0, totalHeight)
+                            VisibleReleaseLayout(
+                                items = visibleReleaseItems(heights, visibleHeight),
+                                alpha = active.contentAlpha.coerceIn(0f, 1f),
+                            )
+                        }
+                    }
+                    val contentActive = presentation?.contentActive == true
+                    val hasVisibleContent = when {
+                        lazyPresentation != null -> lazyLayout?.items?.isNotEmpty() == true
+                        else -> contentActive && releaseContent != null
+                    }
                     item(key = "driver-repository-$repositoryKey") {
-                        Column(
+                        Box(
                             modifier = Modifier.driverGroupSegment(
                                 isFirst = repositoryIndex == 0,
-                                isLast = repositoryIndex == state.repositories.lastIndex,
+                                isLast = isLastRepository && !hasVisibleContent,
                             ),
                         ) {
                             RepositorySourceItem(
@@ -222,17 +280,77 @@ fun DriversPage(
                                 onToggle = { onToggleRepository(repository) },
                                 onDelete = { confirmDeleteRepository = repository; onClearSourceError() },
                             )
-                            CapturedAnimatedVisibility(
-                                visible = isExpanded,
-                                enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
-                                exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top),
+                        }
+                    }
+                    if (lazyPresentation != null) {
+                        val releases = releaseContent?.releases.orEmpty()
+                        lazyLayout?.items?.forEach { visible ->
+                            val release = releases.getOrNull(visible.index) ?: return@forEach
+                            val releaseKey = lazyPresentation.releaseKeys.getOrNull(visible.index) ?: return@forEach
+                            val clipped = visible.visibleHeight < visible.fullHeight
+                            val alpha = lazyLayout.alpha
+                            val isLastVisible = visible.index == lazyLayout.items.last().index
+                            item(key = "driver-release-$releaseKey") {
+                                Box(
+                                    modifier = Modifier
+                                        .driverGroupSegment(
+                                            isFirst = false,
+                                            isLast = isLastRepository && isLastVisible,
+                                        )
+                                        .then(
+                                            if (clipped) Modifier.clipToHeight(visible.visibleHeight)
+                                            else Modifier,
+                                        ),
+                                ) {
+                                    Box(
+                                        modifier = if (alpha < 0.999f) {
+                                            Modifier.graphicsLayer { this.alpha = alpha }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ) {
+                                        DriverReleaseItem(
+                                            release = release,
+                                            enabled = !state.isBusy && isExpanded,
+                                            notesExpanded = releaseNotesExpanded[releaseKey] ?: false,
+                                            notesOverflow = releaseNotesOverflow[releaseKey] ?: false,
+                                            onNotesExpandedChange = { releaseNotesExpanded[releaseKey] = it },
+                                            onNotesOverflowChange = { releaseNotesOverflow[releaseKey] = it },
+                                            onDownload = onDownloadAsset,
+                                            modifier = Modifier.onSizeChanged {
+                                                if (releaseHeights[releaseKey] != it.height) {
+                                                    releaseHeights[releaseKey] = it.height
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        item(key = "driver-repository-content-$repositoryKey") {
+                            Box(
+                                modifier = Modifier.driverGroupSegment(
+                                    isFirst = false,
+                                    isLast = isLastRepository,
+                                ),
                             ) {
-                                DriverRepositoryReleaseList(
-                                    releaseState = releaseState,
-                                    enabled = !state.isBusy,
-                                    onRetry = { onRetryRepository(repository) },
-                                    onDownload = onDownloadAsset,
-                                )
+                                CapturedAnimatedVisibility(
+                                    visible = isExpanded,
+                                    enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
+                                    exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top),
+                                ) {
+                                    DriverRepositoryReleaseList(
+                                        releaseState = releaseState,
+                                        repositoryKey = repositoryKey,
+                                        enabled = !state.isBusy,
+                                        releaseHeights = releaseHeights,
+                                        releaseNotesExpanded = releaseNotesExpanded,
+                                        releaseNotesOverflow = releaseNotesOverflow,
+                                        onRetry = { onRetryRepository(repository) },
+                                        onDownload = onDownloadAsset,
+                                    )
+                                }
                             }
                         }
                     }
@@ -772,10 +890,203 @@ private fun Modifier.driverGroupSegment(
     )
 }
 
+private data class RepositoryPresentation(
+    val visibleState: MutableTransitionState<Boolean>,
+    val contentAlpha: Float,
+    val heightFraction: Float,
+    val releaseKeys: List<String>,
+    val liveHeights: List<Int>,
+    val animationHeights: List<Int>,
+    val useLazyContent: Boolean,
+) {
+    val contentActive: Boolean
+        get() = visibleState.targetState || visibleState.currentState
+
+    val idle: Boolean
+        get() = visibleState.isIdle
+}
+
+private data class VisibleReleaseItem(
+    val index: Int,
+    val visibleHeight: Int,
+    val fullHeight: Int,
+)
+
+private data class VisibleReleaseLayout(
+    val items: List<VisibleReleaseItem>,
+    val alpha: Float,
+)
+
+private fun releaseMeasurementKey(
+    repositoryKey: String,
+    index: Int,
+    release: DriverRelease,
+): String = "$repositoryKey|$index|${release.tag}"
+
+private fun releaseHeightsSnapshot(
+    releaseKeys: List<String>,
+    releaseHeights: SnapshotStateMap<String, Int>,
+): List<Int> = releaseKeys.map { releaseHeights[it] ?: 0 }
+
+private fun visibleReleaseItems(
+    heights: List<Int>,
+    visibleHeight: Int,
+): List<VisibleReleaseItem> {
+    if (visibleHeight <= 0) return emptyList()
+    val items = ArrayList<VisibleReleaseItem>()
+    var top = 0
+    heights.forEachIndexed { index, height ->
+        if (top >= visibleHeight) return items
+        if (height > 0) {
+            items += VisibleReleaseItem(
+                index = index,
+                visibleHeight = minOf(height, visibleHeight - top),
+                fullHeight = height,
+            )
+            top += height
+        }
+    }
+    return items
+}
+
+private fun Modifier.clipToHeight(visibleHeight: Int): Modifier =
+    drawWithContent {
+        clipRect(
+            left = 0f,
+            top = 0f,
+            right = size.width,
+            bottom = size.height,
+        ) {
+            this@drawWithContent.drawContent()
+        }
+    }.layout { measurable, constraints ->
+        val placeable = measurable.measure(
+            constraints.copy(
+                minHeight = 0,
+                maxHeight = Constraints.Infinity,
+            ),
+        )
+        val height = visibleHeight.coerceIn(0, placeable.height)
+        layout(placeable.width, height) {
+            placeable.place(0, 0)
+        }
+    }
+
+@Composable
+private fun rememberRepositoryPresentations(
+    repositories: List<String>,
+    expandedRepositoryKey: String?,
+    repositoryReleases: Map<String, DriverRepositoryReleases>,
+    releaseHeights: SnapshotStateMap<String, Int>,
+    releaseNotesExpanded: SnapshotStateMap<String, Boolean>,
+): Map<String, RepositoryPresentation> {
+    val presentations = LinkedHashMap<String, RepositoryPresentation>(repositories.size)
+    repositories.forEach { repository ->
+        val repositoryKey = DriverSources.identity(repository) ?: repository.lowercase()
+        key(repositoryKey) {
+            val releaseState = repositoryReleases[repositoryKey]
+            val releases = releaseState
+                ?.takeIf { it.hasLoaded && !it.isLoading && !it.hasError && it.releases.isNotEmpty() }
+                ?.releases
+            presentations[repositoryKey] = rememberRepositoryPresentation(
+                repositoryKey = repositoryKey,
+                isExpanded = expandedRepositoryKey == repositoryKey,
+                releases = releases,
+                releaseHeights = releaseHeights,
+                releaseNotesExpanded = releaseNotesExpanded,
+            )
+        }
+    }
+    return presentations
+}
+
+@Composable
+private fun rememberRepositoryPresentation(
+    repositoryKey: String,
+    isExpanded: Boolean,
+    releases: List<DriverRelease>?,
+    releaseHeights: SnapshotStateMap<String, Int>,
+    releaseNotesExpanded: SnapshotStateMap<String, Boolean>,
+): RepositoryPresentation {
+    val releaseKeys = remember(repositoryKey, releases) {
+        releases.orEmpty().mapIndexed { index, release ->
+            releaseMeasurementKey(repositoryKey, index, release)
+        }
+    }
+    val liveHeights = releaseKeys.map { releaseHeights[it] ?: 0 }
+    val allHeightsKnown = releaseKeys.isNotEmpty() && liveHeights.all { it > 0 }
+    val visibleState = remember { MutableTransitionState(isExpanded) }
+    visibleState.targetState = isExpanded
+    var lazyReady by remember(releases) { mutableStateOf(false) }
+    val animationHeights = remember(releaseKeys, isExpanded, lazyReady) { liveHeights }
+    val animationHeight = animationHeights.sum()
+    val transition = rememberTransition(visibleState, label = "repository-content-$repositoryKey")
+    val contentAlpha by transition.animateFloat(
+        transitionSpec = { spring(stiffness = Spring.StiffnessMediumLow) },
+        label = "repository-content-alpha",
+    ) { visible -> if (visible) 1f else 0f }
+    val heightFraction by transition.animateFloat(
+        transitionSpec = {
+            spring(
+                stiffness = Spring.StiffnessMediumLow,
+                visibilityThreshold = 1f / animationHeight.coerceAtLeast(1),
+            )
+        },
+        label = "repository-content-height",
+    ) { visible -> if (visible) 1f else 0f }
+    val contentActive = visibleState.targetState || visibleState.currentState
+
+    LaunchedEffect(releases, releaseKeys, allHeightsKnown) {
+        if (!allHeightsKnown) {
+            lazyReady = false
+            return@LaunchedEffect
+        }
+        var previous = releaseHeightsSnapshot(releaseKeys, releaseHeights)
+        var stableFrames = 0
+        while (true) {
+            while (!visibleState.isIdle) withFrameNanos {}
+            withFrameNanos {}
+            val current = releaseHeightsSnapshot(releaseKeys, releaseHeights)
+            if (current == previous) {
+                stableFrames++
+            } else {
+                previous = current
+                stableFrames = 0
+            }
+            if (stableFrames >= 2 && visibleState.isIdle) {
+                lazyReady = true
+                return@LaunchedEffect
+            }
+        }
+    }
+
+    LaunchedEffect(contentActive, releases) {
+        if (!contentActive && releases != null) {
+            releases.forEachIndexed { index, release ->
+                releaseNotesExpanded.remove(releaseMeasurementKey(repositoryKey, index, release))
+            }
+        }
+    }
+
+    return RepositoryPresentation(
+        visibleState = visibleState,
+        contentAlpha = contentAlpha,
+        heightFraction = heightFraction,
+        releaseKeys = releaseKeys,
+        liveHeights = liveHeights,
+        animationHeights = animationHeights,
+        useLazyContent = lazyReady && allHeightsKnown,
+    )
+}
+
 @Composable
 private fun DriverRepositoryReleaseList(
     releaseState: DriverRepositoryReleases?,
+    repositoryKey: String,
     enabled: Boolean,
+    releaseHeights: SnapshotStateMap<String, Int>,
+    releaseNotesExpanded: SnapshotStateMap<String, Boolean>,
+    releaseNotesOverflow: SnapshotStateMap<String, Boolean>,
     onRetry: () -> Unit,
     onDownload: (DriverReleaseAsset) -> Unit,
 ) {
@@ -783,36 +1094,51 @@ private fun DriverRepositoryReleaseList(
     if (!currentState.isLoading && !currentState.hasError && !currentState.hasLoaded) return
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         when {
-            currentState.isLoading -> Box(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                InfiniteProgressIndicator()
+            currentState.isLoading -> {
+                HorizontalDivider(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    InfiniteProgressIndicator()
+                }
             }
-            currentState.hasError -> Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                Text(stringResource(Res.string.driver_release_load_failed), color = colorScheme.error)
-                DriverTextActionButton(
-                    text = stringResource(Res.string.retry_driver_list),
-                    onClick = onRetry,
+            currentState.hasError -> {
+                HorizontalDivider(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Text(stringResource(Res.string.driver_release_load_failed), color = colorScheme.error)
+                    DriverTextActionButton(
+                        text = stringResource(Res.string.retry_driver_list),
+                        onClick = onRetry,
+                    )
+                }
+            }
+            currentState.hasLoaded && currentState.releases.isEmpty() -> {
+                HorizontalDivider(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                Text(
+                    stringResource(Res.string.driver_release_empty),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    color = colorScheme.onSurfaceVariantSummary,
                 )
             }
-            currentState.hasLoaded && currentState.releases.isEmpty() -> Text(
-                stringResource(Res.string.driver_release_empty),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                color = colorScheme.onSurfaceVariantSummary,
-            )
             else -> currentState.releases.forEachIndexed { index, release ->
-                if (index > 0) {
-                    HorizontalDivider(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-                }
-                DriverReleaseSection(
+                val releaseKey = releaseMeasurementKey(repositoryKey, index, release)
+                DriverReleaseItem(
                     release = release,
                     enabled = enabled,
+                    notesExpanded = releaseNotesExpanded[releaseKey] ?: false,
+                    notesOverflow = releaseNotesOverflow[releaseKey] ?: false,
+                    onNotesExpandedChange = { releaseNotesExpanded[releaseKey] = it },
+                    onNotesOverflowChange = { releaseNotesOverflow[releaseKey] = it },
                     onDownload = onDownload,
+                    modifier = Modifier.onSizeChanged {
+                        if (releaseHeights[releaseKey] != it.height) {
+                            releaseHeights[releaseKey] = it.height
+                        }
+                    },
                 )
             }
         }
@@ -820,13 +1146,40 @@ private fun DriverRepositoryReleaseList(
 }
 
 @Composable
+private fun DriverReleaseItem(
+    release: DriverRelease,
+    enabled: Boolean,
+    notesExpanded: Boolean,
+    notesOverflow: Boolean,
+    onNotesExpandedChange: (Boolean) -> Unit,
+    onNotesOverflowChange: (Boolean) -> Unit,
+    onDownload: (DriverReleaseAsset) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        HorizontalDivider(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        DriverReleaseSection(
+            release = release,
+            enabled = enabled,
+            notesExpanded = notesExpanded,
+            notesOverflow = notesOverflow,
+            onNotesExpandedChange = onNotesExpandedChange,
+            onNotesOverflowChange = onNotesOverflowChange,
+            onDownload = onDownload,
+        )
+    }
+}
+
+@Composable
 private fun DriverReleaseSection(
     release: DriverRelease,
     enabled: Boolean,
+    notesExpanded: Boolean,
+    notesOverflow: Boolean,
+    onNotesExpandedChange: (Boolean) -> Unit,
+    onNotesOverflowChange: (Boolean) -> Unit,
     onDownload: (DriverReleaseAsset) -> Unit,
 ) {
-    var notesExpanded by remember(release.repository, release.tag) { mutableStateOf(false) }
-    var notesOverflow by remember(release.repository, release.tag) { mutableStateOf(false) }
     val notes = release.notes.trim()
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
         Row(
@@ -859,7 +1212,10 @@ private fun DriverReleaseSection(
                 maxLines = if (notesExpanded) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { layoutResult ->
-                    if (!notesExpanded) notesOverflow = layoutResult.hasVisualOverflow
+                    if (!notesExpanded) {
+                        val overflow = layoutResult.hasVisualOverflow
+                        if (overflow != notesOverflow) onNotesOverflowChange(overflow)
+                    }
                 },
             )
             if (notesOverflow || notesExpanded) {
@@ -871,8 +1227,9 @@ private fun DriverReleaseSection(
                         .clickable(
                             interactionSource = null,
                             indication = null,
+                            enabled = enabled,
                             role = Role.Button,
-                        ) { notesExpanded = !notesExpanded },
+                        ) { onNotesExpandedChange(!notesExpanded) },
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
