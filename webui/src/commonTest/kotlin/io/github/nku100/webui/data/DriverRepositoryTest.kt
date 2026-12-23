@@ -84,6 +84,31 @@ class DriverRepositoryTest {
     }
 
     @Test
+    fun listAndStagePreferDalvikvm64WithAppProcessFallback() {
+        var listCommand = ""
+        runSuspend {
+            DriverRepository.listZipDirectory("/storage/emulated/0/Download") {
+                listCommand = it
+                io.github.nku100.webui.platform.ShellResult(0, "DRIVER_IMPORT_V1\tOK\tLIST\n", "")
+            }
+        }
+        assertHelperLaunch(listCommand, "list")
+
+        var stageCommand = ""
+        runSuspend {
+            DriverRepository.importDriverZip("/storage/emulated/0/Turnip.zip", 1L) { command ->
+                if (command.contains("DriverHelper")) {
+                    stageCommand = command
+                    io.github.nku100.webui.platform.ShellResult(-1, "", "timeout")
+                } else {
+                    io.github.nku100.webui.platform.ShellResult(0, "", "")
+                }
+            }
+        }
+        assertHelperLaunch(stageCommand, "stage")
+    }
+
+    @Test
     fun timedOutHelperRemovesOnlyNonceOwnedTemporaryFiles() {
         val commands = mutableListOf<String>()
         runSuspend {
@@ -192,6 +217,26 @@ class DriverRepositoryTest {
             )
         }
         assertEquals(DriverArchiveError.INVALID_ENTRY_PATH, assertIs<DriverImportResult.Rejected>(result).error)
+    }
+
+    private fun assertHelperLaunch(command: String, subcommand: String) {
+        assertTrue(command.contains("for runtime in "))
+        assertTrue(command.contains("exec \"\$runtime\" -cp '"))
+        assertTrue(command.contains("/driver-helper.dex'"))
+        assertTrue(command.contains("io.github.nku100.gpudriver.DriverHelper"))
+        assertTrue(command.contains("'$subcommand'"))
+        assertTrue(command.contains("CLASSPATH='"))
+        assertTrue(command.contains("exec '/system/bin/app_process'"))
+
+        val candidates = listOf(
+            "'/apex/com.android.art/bin/dalvikvm64'",
+            "'/apex/com.android.runtime/bin/dalvikvm64'",
+            "'/system/bin/dalvikvm64'",
+            "'/system/bin/app_process'",
+        )
+        val indexes = candidates.map { command.indexOf(it) }
+        assertTrue(indexes.all { it >= 0 })
+        assertEquals(indexes.sorted(), indexes)
     }
 
     private fun runSuspend(block: suspend () -> Unit) {

@@ -1,68 +1,57 @@
 package io.github.nku100.webui.ui.screen.drivers
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.nku100.webui.data.DriverPathError
 import io.github.nku100.webui.data.DriverPathEntry
+import io.github.nku100.webui.data.DriverPathError
 import io.github.nku100.webui.ui.component.OverlayBackHandler
 import org.jetbrains.compose.resources.stringResource
-import top.yukonga.miuix.kmp.basic.Button as MiuixButton
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BreadcrumbBar
+import top.yukonga.miuix.kmp.basic.BreadcrumbBarDefaults
+import top.yukonga.miuix.kmp.basic.BreadcrumbItem
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.RadioButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.Next
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import io.github.nku100.webui.generated.resources.Res
-import io.github.nku100.webui.generated.resources.back
 import io.github.nku100.webui.generated.resources.cancel
 import io.github.nku100.webui.generated.resources.driver_picker_access_denied
 import io.github.nku100.webui.generated.resources.driver_picker_empty
@@ -106,105 +95,57 @@ internal fun DriverZipPickerDialog(
             }
         }
 
-        Column(Modifier.fillMaxWidth().widthIn(max = 520.dp).heightIn(min = 220.dp, max = 600.dp)) {
-            BreadcrumbHeader(picker, browseDirectory, onCancel)
-            Spacer(Modifier.height(8.dp))
-            Box(
-                Modifier.weight(1f).fillMaxWidth(),
-                contentAlignment = Alignment.TopStart,
+        Column(Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 220.dp, max = 600.dp),
             ) {
+                BreadcrumbHeader(
+                    picker = picker,
+                    onBrowseDirectory = browseDirectory,
+                    enabled = !picker.isLoading && !state.isBusy,
+                )
                 Crossfade(
                     targetState = picker.copy(selectedFileName = null),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
                 ) { directory ->
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
-                        when {
-                            directory.isLoading -> Unit
-                            directory.error != null -> Column {
-                                Text(
-                                    when (directory.error) {
-                                        DriverPathError.INVALID_PATH -> stringResource(Res.string.driver_picker_invalid_path)
-                                        DriverPathError.ACCESS_DENIED -> stringResource(Res.string.driver_picker_access_denied)
-                                        DriverPathError.STORAGE_ERROR -> stringResource(Res.string.driver_picker_storage_error)
-                                    },
-                                    color = colorScheme.error,
-                                )
-                                MiuixTextButton(
-                                    text = stringResource(Res.string.driver_picker_retry),
-                                    onClick = onRetry,
-                                    enabled = !picker.isLoading && directory.path == picker.path,
-                                )
-                            }
-                            else -> Column(Modifier.fillMaxSize()) {
-                                if (!directory.isAtStorageRoot) {
-                                    DriverPathRow(
-                                        name = "..",
-                                        isDirectory = true,
-                                        contentDescription = stringResource(Res.string.driver_picker_folder_accessibility, ".."),
-                                        enabled = !state.isBusy && !picker.isLoading && directory.path == picker.path,
-                                        onClick = { directory.parentPath()?.let(browseDirectory) },
-                                    )
-                                }
-                                if (directory.entries.isEmpty()) {
-                                    Text(
-                                        stringResource(Res.string.driver_picker_empty),
-                                        color = colorScheme.onSurfaceVariantSummary,
-                                    )
-                                } else {
-                                    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                                        items(directory.entries, key = { it.name }) { entry ->
-                                            val selected = directory.path == picker.path && picker.selectedFileName == entry.name
-                                            val description = when {
-                                                entry.isDirectory -> stringResource(Res.string.driver_picker_folder_accessibility, entry.name)
-                                                selected -> stringResource(Res.string.driver_picker_selected_accessibility, entry.name)
-                                                else -> stringResource(Res.string.driver_picker_zip_accessibility, entry.name)
-                                            }
-                                            DriverPathRow(
-                                                name = entry.name,
-                                                isDirectory = entry.isDirectory,
-                                                isSelected = selected,
-                                                contentDescription = description,
-                                                enabled = !state.isBusy && !picker.isLoading && directory.path == picker.path,
-                                                onClick = {
-                                                    if (entry.isDirectory) directory.childPath(entry)?.let(browseDirectory)
-                                                    else onSelectZip(entry)
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    DirectoryContent(
+                        directory = directory,
+                        picker = picker,
+                        isBusy = state.isBusy,
+                        onBrowseDirectory = browseDirectory,
+                        onSelectZip = onSelectZip,
+                        onRetry = onRetry,
+                    )
                 }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MiuixTextButton(
-                    text = stringResource(Res.string.cancel),
-                    onClick = onCancel,
-                    enabled = !state.isBusy,
-                    minWidth = 88.dp,
-                    minHeight = ACTION_BUTTON_HEIGHT,
-                    cornerRadius = ACTION_BUTTON_HEIGHT / 2,
-                    insideMargin = ACTION_BUTTON_PADDING,
-                    colors = ButtonDefaults.textButtonColors(),
-                )
-                MiuixButton(
-                    onClick = onImport,
-                    enabled = picker.selectedZipPath != null && !picker.isLoading && picker.error == null &&
-                        !state.isBusy,
-                    minWidth = 88.dp,
-                    minHeight = ACTION_BUTTON_HEIGHT,
-                    cornerRadius = ACTION_BUTTON_HEIGHT / 2,
-                    insideMargin = ACTION_BUTTON_PADDING,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(if (state.isBusy) Res.string.driver_working else Res.string.driver_picker_import))
+                    DriverTextActionButton(
+                        text = stringResource(Res.string.cancel),
+                        modifier = Modifier.weight(1f),
+                        onClick = onCancel,
+                        enabled = !state.isBusy,
+                    )
+                    DriverPrimaryButton(
+                        text = stringResource(
+                            if (state.isBusy) Res.string.driver_working else Res.string.driver_picker_import,
+                        ),
+                        modifier = Modifier.weight(1f),
+                        onClick = onImport,
+                        enabled = picker.selectedZipPath != null &&
+                            !picker.isLoading &&
+                            picker.error == null &&
+                            !state.isBusy,
+                    )
                 }
             }
         }
@@ -215,74 +156,133 @@ internal fun DriverZipPickerDialog(
 private fun BreadcrumbHeader(
     picker: DriverZipPickerState,
     onBrowseDirectory: (String) -> Unit,
-    onCancel: () -> Unit,
+    enabled: Boolean,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        val parent = picker.parentPath()
-        IconButton(
-            onClick = { parent?.let(onBrowseDirectory) ?: onCancel() },
-            enabled = !picker.isAtStorageRoot && !picker.isLoading,
-            modifier = Modifier.size(40.dp),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                contentDescription = stringResource(Res.string.back),
-                tint = if (picker.isAtStorageRoot) colorScheme.onSurfaceVariantSummary.copy(alpha = 0.38f)
-                    else colorScheme.onSurface,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val paths = picker.breadcrumbPaths()
-            paths.forEachIndexed { index, path ->
-                val isCurrent = index == paths.lastIndex
-                val label = if (index == 0) {
-                    stringResource(Res.string.driver_picker_storage_root)
-                } else {
-                    path.substringAfterLast('/')
-                }
-                val interactionSource = remember(path) { MutableInteractionSource() }
-                val isHovered by interactionSource.collectIsHoveredAsState()
-                val isPressed by interactionSource.collectIsPressedAsState()
-                val background = driverPathInteractionHighlight(
-                    isHovered = isHovered,
-                    isPressed = isPressed,
-                    onSurface = colorScheme.onSurface,
+    val paths = picker.breadcrumbPaths()
+    val rootLabel = stringResource(Res.string.driver_picker_storage_root)
+    val items = paths.mapIndexed { index, path ->
+        BreadcrumbItem(
+            path = path,
+            text = if (index == 0) rootLabel else path.substringAfterLast('/'),
+        )
+    }
+    BreadcrumbBar(
+        items = items,
+        onItemClick = { index -> onBrowseDirectory(paths[index]) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        enabled = enabled,
+        colors = BreadcrumbBarDefaults.breadcrumbBarColors(
+            separatorColor = colorScheme.onSurfaceVariantActions.copy(alpha = 0.55f),
+        ),
+    )
+}
+
+@Composable
+private fun DirectoryContent(
+    directory: DriverZipPickerState,
+    picker: DriverZipPickerState,
+    isBusy: Boolean,
+    onBrowseDirectory: (String) -> Unit,
+    onSelectZip: (DriverPathEntry) -> Unit,
+    onRetry: () -> Unit,
+) {
+    val directoryEnabled = !isBusy && !picker.isLoading && directory.path == picker.path
+    Box(Modifier.fillMaxSize()) {
+        when {
+            directory.isLoading -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                InfiniteProgressIndicator()
+            }
+            directory.error != null -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = when (directory.error) {
+                        DriverPathError.INVALID_PATH -> stringResource(Res.string.driver_picker_invalid_path)
+                        DriverPathError.ACCESS_DENIED -> stringResource(Res.string.driver_picker_access_denied)
+                        DriverPathError.STORAGE_ERROR -> stringResource(Res.string.driver_picker_storage_error)
+                    },
+                    color = colorScheme.error,
+                    textAlign = TextAlign.Center,
                 )
-                Box(
-                    Modifier.defaultMinSize(minHeight = BREADCRUMB_TOUCH_HEIGHT)
-                        .clip(RoundedCornerShape(PATH_ROW_CORNER_RADIUS))
-                        .background(background)
-                        .hoverable(interactionSource)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            role = Role.Button,
-                        ) { onBrowseDirectory(path) }
-                        .padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val textStyle = driverPickerBreadcrumbTextStyle(
-                        isCurrent = isCurrent,
-                        onSurface = colorScheme.onSurface,
-                        onSurfaceVariant = colorScheme.onSurfaceVariantSummary,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.height(4.dp))
+                MiuixTextButton(
+                    text = stringResource(Res.string.driver_picker_retry),
+                    onClick = onRetry,
+                    enabled = !picker.isLoading && directory.path == picker.path,
+                )
+            }
+            else -> Column(Modifier.fillMaxSize()) {
+                if (directory.entries.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
-                            label,
-                            style = textStyle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = stringResource(Res.string.driver_picker_empty),
+                            color = colorScheme.onSurfaceVariantSummary,
+                            textAlign = TextAlign.Center,
                         )
-                        if (!isCurrent) {
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Outlined.ChevronRight,
-                                contentDescription = null,
-                                tint = colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.size(16.dp),
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .scrollEndHaptic()
+                            .overScrollVertical(),
+                        overscrollEffect = null,
+                    ) {
+                        items(
+                            items = directory.entries,
+                            key = { entry -> entry.name },
+                        ) { entry ->
+                            val selected = directory.path == picker.path &&
+                                picker.selectedFileName == entry.name
+                            val description = when {
+                                entry.isDirectory -> stringResource(
+                                    Res.string.driver_picker_folder_accessibility,
+                                    entry.name,
+                                )
+                                selected -> stringResource(
+                                    Res.string.driver_picker_selected_accessibility,
+                                    entry.name,
+                                )
+                                else -> stringResource(
+                                    Res.string.driver_picker_zip_accessibility,
+                                    entry.name,
+                                )
+                            }
+                            DriverPathRow(
+                                title = entry.name,
+                                leadingIcon = if (entry.isDirectory) {
+                                    MiuixIcons.Symbol.Folder.toImageVector()
+                                } else {
+                                    MiuixIcons.Symbol.File.toImageVector()
+                                },
+                                contentDescription = description,
+                                enabled = directoryEnabled,
+                                isSelected = selected,
+                                showNavigationArrow = entry.isDirectory,
+                                showSelectionIndicator = !entry.isDirectory,
+                                onClick = {
+                                    if (entry.isDirectory) {
+                                        directory.childPath(entry)?.let(onBrowseDirectory)
+                                    } else {
+                                        onSelectZip(entry)
+                                    }
+                                },
                             )
                         }
                     }
@@ -292,88 +292,74 @@ private fun BreadcrumbHeader(
     }
 }
 
-internal fun driverPickerBreadcrumbTextStyle(
-    isCurrent: Boolean,
-    onSurface: Color,
-    onSurfaceVariant: Color,
-): TextStyle = TextStyle(
-    color = if (isCurrent) onSurface else onSurfaceVariant,
-    textDecoration = TextDecoration.None,
-)
-
-internal fun driverPathInteractionHighlight(
-    isHovered: Boolean,
-    isPressed: Boolean,
-    onSurface: Color,
-): Color = if (isHovered || isPressed) onSurface.copy(alpha = 0.08f) else Color.Transparent
-
 @Composable
 private fun DriverPathRow(
-    name: String,
-    isDirectory: Boolean,
+    title: String,
+    leadingIcon: ImageVector,
     contentDescription: String,
     enabled: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isSelected: Boolean = false,
-    onClick: () -> Unit,
+    showNavigationArrow: Boolean = false,
+    showSelectionIndicator: Boolean = false,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val shape = RoundedCornerShape(PATH_ROW_CORNER_RADIUS)
-    val highlight = driverPathInteractionHighlight(
-        isHovered = isHovered,
-        isPressed = isPressed,
-        onSurface = colorScheme.onSurface,
-    )
-
-    Row(
-        modifier = modifier.fillMaxWidth()
-            .clip(shape)
-            .background(highlight)
-            .hoverable(interactionSource, enabled = enabled)
-            .clickable(
-                enabled = enabled,
-                interactionSource = interactionSource,
-                role = Role.Button,
-                onClick = onClick,
-            )
+    BasicComponent(
+        modifier = modifier
+            .fillMaxWidth()
             .semantics {
                 this.contentDescription = contentDescription
-                this.selected = isSelected
+                if (showSelectionIndicator) {
+                    selected = isSelected
+                }
+            },
+        startAction = {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = if (enabled) colorScheme.onSurfaceVariantSummary else colorScheme.disabledOnSecondaryVariant,
+                modifier = Modifier.size(24.dp),
+            )
+        },
+        endActions = when {
+            showNavigationArrow -> {
+                {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Next.toImageVector(weight = SymbolWeights.Light),
+                        contentDescription = null,
+                        tint = if (enabled) {
+                            colorScheme.onSurfaceVariantActions
+                        } else {
+                            colorScheme.disabledOnSecondaryVariant
+                        },
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
-            .padding(horizontal = 10.dp, vertical = 10.dp)
-            .heightIn(min = PATH_ROW_CONTENT_HEIGHT),
-        verticalAlignment = Alignment.CenterVertically,
+            showSelectionIndicator -> {
+                {
+                    Box(Modifier.clearAndSetSemantics {}) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = null,
+                            enabled = enabled,
+                        )
+                    }
+                }
+            }
+            else -> null
+        },
+        onClick = onClick,
+        role = if (showSelectionIndicator) Role.RadioButton else Role.Button,
+        enabled = enabled,
     ) {
-        Icon(
-            imageVector = if (isDirectory) Icons.Outlined.Folder else Icons.Outlined.Description,
-            contentDescription = null,
-            tint = colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.size(24.dp),
-        )
-        Spacer(Modifier.width(10.dp))
         Text(
-            name,
-            modifier = Modifier.weight(1f),
+            text = title,
+            color = if (enabled) colorScheme.onBackground else colorScheme.disabledOnSecondaryVariant,
+            fontSize = MiuixTheme.textStyles.headline1.fontSize,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            color = colorScheme.onSurface,
         )
-        if (isSelected) {
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.Outlined.Check,
-                contentDescription = null,
-                tint = colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
     }
 }
-
-private val ACTION_BUTTON_HEIGHT = 44.dp
-private val ACTION_BUTTON_PADDING = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
-private val BREADCRUMB_TOUCH_HEIGHT = 44.dp
-private val PATH_ROW_CONTENT_HEIGHT = 24.dp
-private val PATH_ROW_CORNER_RADIUS = 8.dp

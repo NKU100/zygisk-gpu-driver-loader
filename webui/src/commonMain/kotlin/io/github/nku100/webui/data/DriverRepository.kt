@@ -48,6 +48,15 @@ object DriverRepository {
     private const val IMPORT_PROTOCOL = "DRIVER_IMPORT_V1"
     private const val HELPER_CLASS = "io.github.nku100.gpudriver.DriverHelper"
     private const val HELPER_DEX = "driver-helper.dex"
+    private const val APP_PROCESS = "/system/bin/app_process"
+    private val DALVIK_VM64_CANDIDATES = listOf(
+        // Android 11+ packages ART in com.android.art.
+        "/apex/com.android.art/bin/dalvikvm64",
+        // Android 10 packages ART in com.android.runtime.
+        "/apex/com.android.runtime/bin/dalvikvm64",
+        // Android 5-9 installs ART binaries directly under /system/bin.
+        "/system/bin/dalvikvm64",
+    )
 
     suspend fun listZipDirectory(path: String): DriverDirectory =
         listZipDirectory(path, PlatformBridge::execDriverImport)
@@ -201,7 +210,7 @@ object DriverRepository {
         pidPath: String,
         statusPath: String,
     ): String {
-        val download = helperExecCommand(
+        val download = appProcessHelperCommand(
             "download",
             asset.downloadUrl,
             driversRoot,
@@ -501,21 +510,38 @@ object DriverRepository {
     private fun isSafePathEntryName(name: String): Boolean =
         name.isNotEmpty() && name != "." && name != ".." && '/' !in name && '\\' !in name && '\u0000' !in name
 
-    private fun helperCommand(vararg arguments: String): String = helperInvocation(arguments.toList())
+    private fun helperCommand(vararg arguments: String): String =
+        helperInvocation(arguments.toList(), preferDalvikVm64 = true)
 
-    private fun helperExecCommand(vararg arguments: String): String =
-        helperInvocation(arguments.toList(), exec = true)
+    private fun appProcessHelperCommand(vararg arguments: String): String =
+        helperInvocation(arguments.toList(), preferDalvikVm64 = false)
 
-    private fun helperInvocation(arguments: List<String>, exec: Boolean = false): String {
+    // list/stage are pure Java and prefer dalvikvm64, falling back to app_process.
+    // On Android 17 this cuts helper startup from ~1.1s to ~0.24s without adding
+    // native binaries. System ls has version-dependent escaping and cannot
+    // enforce symlink containment; toybox/BusyBox cannot replace strict ZIP
+    // validation or system-CA HTTPS; a C++ list helper (~35ms) was deferred to
+    // avoid maintaining another per-ABI executable. download must stay on
+    // app_process because Conscrypt needs Android Runtime JNI.
+    private fun helperInvocation(arguments: List<String>, preferDalvikVm64: Boolean): String {
         val dexPath = ModuleInfo.MODULE_PROP_PATH.substringBeforeLast('/') + "/$HELPER_DEX"
-        val appProcess = "/system/bin/app_process"
-        fun invocation(runtime: String): String {
-            val prefix = if (exec) "exec " else ""
-            return "CLASSPATH=${quote(dexPath)} $prefix" +
-                (listOf(runtime, "/system/bin", HELPER_CLASS) + arguments)
-                .joinToString(" ") { quote(it) }
+        val quotedArguments = arguments.joinToString(" ") { quote(it) }
+        val dalvikCommand = "exec \"\$runtime\" -cp ${quote(dexPath)} ${quote(HELPER_CLASS)} $quotedArguments"
+        val appProcessCommand = "CLASSPATH=${quote(dexPath)} exec ${quote(APP_PROCESS)} " +
+            "${quote("/system/bin")} ${quote(HELPER_CLASS)} $quotedArguments"
+        return buildString {
+            append("{ ")
+            if (preferDalvikVm64) {
+                append("for runtime in ")
+                append(DALVIK_VM64_CANDIDATES.joinToString(" ") { quote(it) })
+                append("; do if [ -x \"\$runtime\" ]; then ")
+                append(dalvikCommand)
+                append("; fi; done; ")
+            }
+            append("if [ -x ${quote(APP_PROCESS)} ]; then ")
+            append(appProcessCommand)
+            append("; fi; exit 127; }")
         }
-        return "if [ -x ${quote(appProcess)} ]; then ${invocation(appProcess)}; else exit 127; fi"
     }
 
     suspend fun listDrivers(): List<DriverInfo> = PlatformBridge.listDrivers()
