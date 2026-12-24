@@ -99,9 +99,13 @@ CE 不存在时使用同一用户、同一包的 DE 目录。应用进程在 spe
 
 驱动 namespace 使用非 isolated 的 `ANDROID_NAMESPACE_TYPE_REGULAR`。`SHARED` 会复制父
 namespace 的完整已加载库列表，进程预加载的系统 `libgsl.so` 等会遮蔽驱动包内的同名库；
-`REGULAR` 仅复制父 namespace 的共享库组，不复制完整列表，加载器随后以
-`android_link_namespaces_all_libs` 显式连接可导出的 `default`、`sphal`（或 `vendor`）
-namespace，不再维护逐库白名单。部分高通驱动包内的 `adrenoutils_extra.so` 会以绝对路径打开
+`REGULAR` 仅复制父 namespace 的共享库组，不复制完整列表，加载器随后按 `sphal`、`vndk`、
+`vendor`、`default` 的顺序连接可导出的 namespace，不再维护逐库白名单。`vndk` 只暴露
+`android.hardware.graphics.mapper@2.0.so`、`@2.1.so`、`@3.0.so`、`@4.0.so`，让高通
+vendor mapper 与 VNDK mapper 使用同一份 ABI，避免自定义驱动、`/vendor` mapper 与
+`/system` mapper 混用后触发跨 DSO CFI 失败。不能把全部 VNDK 库提前到平台库之前，否则会遮蔽
+平台 `libc++.so`，使依赖较新 STL 符号的驱动提前加载失败。没有可见 `vndk` namespace 的设备
+会继续由 `sphal` 搜索 vendor 目录。部分高通驱动包内的 `adrenoutils_extra.so` 会以绝对路径打开
 `/vendor/lib64/libadreno_utils.so`，非 isolated namespace 允许这类绝对路径加载，避免在 isolated
 namespace 中被拒绝后递归重试直至栈溢出。
 
