@@ -17,6 +17,7 @@ import io.github.nku100.webui.app.AppViewModel
 import io.github.nku100.webui.generated.resources.Res
 import io.github.nku100.webui.generated.resources.allStringResources
 import io.github.nku100.webui.platform.HostSupport
+import io.github.nku100.webui.platform.hasKernelSuV1EntryPoints
 import io.github.nku100.webui.platform.preparePlatformHost
 import io.github.nku100.webui.ui.App
 import io.github.nku100.webui.ui.UnsupportedHostScreen
@@ -33,6 +34,7 @@ import org.jetbrains.compose.resources.MissingResourceException
 import org.jetbrains.compose.resources.ResourceReader
 import org.jetbrains.compose.resources.awaitPendingResourceStateLoads
 import org.jetbrains.compose.resources.stringResource
+import org.w3c.dom.HTMLElement
 
 // Compose Resources' web output layout under webroot/composeResources/<package>/.
 private const val RESOURCE_PREFIX = "composeResources/io.github.nku100.webui.generated.resources/"
@@ -62,6 +64,12 @@ private external fun copyArrayBufferToWasmMemory(
     memory: WebAssembly.Memory,
     pointer: Int,
 )
+
+@JsFun("(callback, delayMs) => { setTimeout(callback, delayMs); }")
+private external fun scheduleHostRetry(callback: () -> Unit, delayMs: Int)
+
+private const val MAX_HOST_PREPARE_ATTEMPTS = 12
+private const val HOST_PREPARE_RETRY_DELAY_MS = 50
 
 @OptIn(UnsafeWasmMemoryApi::class, ExperimentalWasmInterop::class)
 private fun arrayBufferToByteArray(buffer: JsAny): ByteArray {
@@ -133,9 +141,20 @@ private fun PreloadStrings(reader: ResourceReader, onReady: () -> Unit) {
 
 fun main() {
     val body = document.body ?: return
+    prepareHostAndStart(body, attempt = 1)
+}
 
+private fun prepareHostAndStart(body: HTMLElement, attempt: Int) {
     // Validate the host and enable edge-to-edge before creating the viewport.
     val hostSupport = preparePlatformHost()
+    if (hostSupport == HostSupport.Unsupported &&
+        hasKernelSuV1EntryPoints() &&
+        attempt < MAX_HOST_PREPARE_ATTEMPTS
+    ) {
+        scheduleHostRetry({ prepareHostAndStart(body, attempt + 1) }, HOST_PREPARE_RETRY_DELAY_MS)
+        return
+    }
+
     val supported = hostSupport == HostSupport.Supported
 
     // Start all asset requests before ComposeViewport so they overlap with startup.
