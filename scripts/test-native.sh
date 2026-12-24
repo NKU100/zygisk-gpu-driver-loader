@@ -31,10 +31,12 @@ c++ -std=c++20 "$tests/driver_cache_path_test.cpp" -o "$native_test_dir/cache-pa
 "$native_test_dir/cache-path"
 c++ -std=c++20 "$tests/vulkan_driver_route_test.cpp" -o "$native_test_dir/route"
 "$native_test_dir/route"
+c++ -std=c++20 "$tests/driver_request_log_test.cpp" -o "$native_test_dir/request-log"
+"$native_test_dir/request-log"
 c++ -shared -fPIC "$tests/hal_identity_fixture.cpp" -o "$native_test_dir/custom.so"
 c++ -shared -fPIC "$tests/hal_identity_fixture.cpp" -o "$native_test_dir/stock.so"
 dl_library=
 if [ "$(uname)" != Darwin ]; then dl_library=-ldl; fi
 c++ -std=c++20 "$tests/driver_identity_test.cpp" $dl_library -o "$native_test_dir/identity"
 "$native_test_dir/identity" "$native_test_dir/custom.so" "$native_test_dir/stock.so"
-printf 'Native eligibility, companion IPC, routing and loaded-file identity tests passed\n'
+printf 'Native eligibility, companion IPC, routing, request logging and loaded-file identity tests passed\n'

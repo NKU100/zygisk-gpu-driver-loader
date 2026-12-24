@@ -11,6 +11,7 @@
 #include "driver_stage_failure.h"
 #include "path_component.h"
 #include "graphics_environment.h"
+#include "driver_request_log.h"
 #include "adrenotools/driver.h"
 #if defined(__aarch64__)
 #include "android_linker_ns.h"
@@ -66,11 +67,15 @@ void *loadSphalLibrary(const char *filename, int flags) {
             return originalLoadSphalLibrary ? originalLoadSphalLibrary(name, mode) : nullptr;
         }, identifyDriver);
     const int priority = routed.status == DriverLoadStatus::Loaded ? ANDROID_LOG_INFO : ANDROID_LOG_WARN;
-    char message[2048];
-    snprintf(message, sizeof(message), "driver request=%s status=%s selectedPath=%s",
-        filename ? filename : "<null>", statusName(routed.status), selectedDriverPath.c_str());
-    if (runtimeLogSink) runtimeLogSink(priority, message);
-    else __android_log_print(priority, LogTag, "%s", message);
+    std::string_view failureReason;
+    if (routed.status != DriverLoadStatus::Loaded && filename &&
+        std::string_view(filename).starts_with("vulkan.")) {
+        if (const char *reason = hook_last_error(); reason) failureReason = reason;
+    }
+    const std::string message = formatDriverRequestMessage(
+        "driver", filename, statusName(routed.status), selectedDriverPath, failureReason);
+    if (runtimeLogSink) runtimeLogSink(priority, message.c_str());
+    else __android_log_print(priority, LogTag, "%s", message.c_str());
     return routed.handle;
 }
 
@@ -84,11 +89,15 @@ void *loadLibraryExt(const char *filename, int flags, const android_dlextinfo *e
         [](const char *name, int mode) -> void * {
             return originalLoadSphalLibrary ? originalLoadSphalLibrary(name, mode) : nullptr;
         }, identifyDriver);
-    char message[2048];
-    snprintf(message, sizeof(message), "namespace driver request=%s status=%s selectedPath=%s",
-        filename, statusName(routed.status), selectedDriverPath.c_str());
-    if (runtimeLogSink) runtimeLogSink(routed.status == DriverLoadStatus::Loaded ?
-        ANDROID_LOG_INFO : ANDROID_LOG_WARN, message);
+    std::string_view failureReason;
+    if (routed.status != DriverLoadStatus::Loaded) {
+        if (const char *reason = hook_last_error(); reason) failureReason = reason;
+    }
+    const std::string message = formatDriverRequestMessage(
+        "namespace driver", filename, statusName(routed.status), selectedDriverPath, failureReason);
+    const int priority = routed.status == DriverLoadStatus::Loaded ? ANDROID_LOG_INFO : ANDROID_LOG_WARN;
+    if (runtimeLogSink) runtimeLogSink(priority, message.c_str());
+    else __android_log_print(priority, LogTag, "%s", message.c_str());
     return routed.handle;
 }
 #endif
