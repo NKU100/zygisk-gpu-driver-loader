@@ -25,6 +25,8 @@ c++ -std=c++20 -pthread -I"$native_test_dir" "$tests/persistent_log_test.cpp" -o
 "$native_test_dir/persistent-log"
 c++ -std=c++20 "$tests/driver_bundle_test.cpp" -o "$native_test_dir/bundle"
 "$native_test_dir/bundle"
+c++ -std=c++20 module/src/main/cpp/external/libadrenotools/tests/driver_dependencies_test.cpp -o "$native_test_dir/dependencies"
+"$native_test_dir/dependencies"
 c++ -std=c++20 "$tests/driver_cache_path_test.cpp" -o "$native_test_dir/cache-path"
 "$native_test_dir/cache-path"
 c++ -std=c++20 "$tests/vulkan_driver_route_test.cpp" -o "$native_test_dir/route"

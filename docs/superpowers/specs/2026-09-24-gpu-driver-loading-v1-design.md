@@ -97,10 +97,19 @@ CE 不存在时使用同一用户、同一包的 DE 目录。应用进程在 spe
 
 `libadrenotools` 使用 `ADRENOTOOLS_DRIVER_CUSTOM`。本阶段暂不启用 file redirect 和 GPU memory mapping 功能，以减少权限和兼容性变量。
 
-驱动 namespace 使用 `ANDROID_NAMESPACE_TYPE_SHARED`，以继承 sphal 的允许路径；`default` 与
-`sphal` 的链接列表补充驱动常用的系统库和 Qualcomm 接口库。部分高通驱动包内的
-`adrenoutils_extra.so` 会以绝对路径打开 `/vendor/lib64/libadreno_utils.so`，在 isolated
-namespace 中被拒绝后递归重试直至栈溢出，因此不使用 isolated namespace。
+驱动 namespace 使用非 isolated 的 `ANDROID_NAMESPACE_TYPE_REGULAR`。`SHARED` 会复制父
+namespace 的完整已加载库列表，进程预加载的系统 `libgsl.so` 等会遮蔽驱动包内的同名库；
+`REGULAR` 仅复制父 namespace 的共享库组，不复制完整列表，加载器随后以
+`android_link_namespaces_all_libs` 显式连接可导出的 `default`、`sphal`（或 `vendor`）
+namespace，不再维护逐库白名单。部分高通驱动包内的 `adrenoutils_extra.so` 会以绝对路径打开
+`/vendor/lib64/libadreno_utils.so`，非 isolated namespace 允许这类绝对路径加载，避免在 isolated
+namespace 中被拒绝后递归重试直至栈溢出。
+
+加载自定义驱动前，加载器解析驱动目录内各 ELF 的 `DT_NEEDED` 与 `DT_SONAME`，计算从主库出发可达
+的包内依赖图。对于带有 `DT_SONAME` 的可达包内依赖，若其 `DT_NEEDED` 请求名已被系统 namespace
+加载，或请求名与包内文件名不一致，加载器按依赖顺序以 `ANDROID_DLEXT_FORCE_LOAD` 将包内文件按
+绝对路径预加载到驱动 namespace，使包内同名库优先于系统副本。主驱动库同样按绝对路径加载，避免
+与已加载的系统驱动撞 SONAME。
 
 linker 内部符号优先通过 `ld-android.so` 与 `libdl_android.so` 的导出符号直接解析。上游
 linkernsbypass 通过逐条扫描 `dlopen` 指令定位内部函数，会把 `libdl.so` 代码页改为可写可执行；
@@ -131,7 +140,7 @@ PPSSPP 自己从私有 loader 句柄解析 Vulkan 函数，普通目标 App 不�
 
 ## 构建与打包
 
-- 将 `bylaws/libadrenotools` 固定为递归 Git submodule，并保留其 BSD-2-Clause 许可证。
+- 将 `NKU100/libadrenotools`（基于 `bylaws/libadrenotools`）固定为递归 Git submodule，并保留其 BSD-2-Clause 许可证。
 - 同时构建 `adrenotools`、`libhook_impl.so` 和 `libmain_hook.so`；v1 不使用 `libfile_redirect_hook.so`。
 - 仅 arm64 构建和打包 AdrenoTools 相关目标，其他 ABI 保持现有 Zygisk 模块行为。
 - `customize.sh` 将 hook 库放入模块的 `zygisk/` 目录，将 `drivers/` 目录保留在模块根目录。

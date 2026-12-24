@@ -24,7 +24,7 @@ cd zygisk-gpu-driver-loader
 
 模块 ZIP 输出到 `module/release/`；调试 APK 输出到 `webui-app/build/outputs/apk/debug/`。调试 APK 使用开发签名，不应将其描述为已配置正式发布签名的 APK。
 
-ARM64 原生构建会将 `module/src/main/cpp/patches/libadrenotools-hook-impl.patch` 应用到固定版本的 libadrenotools 子模块。若补丁无法应用或已不匹配，CMake 会停止构建，需先审查上游变更并更新补丁。
+ARM64 原生构建直接使用固定在 `NKU100/libadrenotools` 的修改版子模块，不再在配置阶段对上游源码打补丁。驱动 namespace 与包内依赖预加载逻辑位于该 fork，更新子模块后需重新运行原生测试并核对设备加载结果。
 
 当前发布工作流上传模块 ZIP、更新元数据和更新日志，不包含独立配置 APK。模块不打包第三方 GPU 驱动。
 

@@ -1,3 +1,4 @@
 [submodule "module/src/main/cpp/external/libadrenotools"]
 	path = module/src/main/cpp/external/libadrenotools
-	url = https://github.com/bylaws/libadrenotools.git
+	url = https://github.com/NKU100/libadrenotools.git
+	branch = master

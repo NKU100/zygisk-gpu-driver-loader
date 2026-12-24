@@ -31,7 +31,7 @@
 - [构建与测试](docs/development.md)
 - [模板同步说明](docs/template-sync.md)
 
-项目基于 [Zygisk Module WebUI Template](https://github.com/NKU100/zygisk-module-webui-template)，使用 [AdrenoTools](https://github.com/bylaws/libadrenotools) 加载自定义驱动。导入的驱动由用户自行获取，其授权和兼容性由相应驱动项目决定。
+项目基于 [Zygisk Module WebUI Template](https://github.com/NKU100/zygisk-module-webui-template)，使用基于 [AdrenoTools](https://github.com/bylaws/libadrenotools) 的 [NKU100/libadrenotools](https://github.com/NKU100/libadrenotools) 加载自定义驱动。导入的驱动由用户自行获取，其授权和兼容性由相应驱动项目决定。
 
 ## License
 
