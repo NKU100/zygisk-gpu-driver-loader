@@ -3,6 +3,7 @@ package io.github.nku100.webui.data
 import io.github.nku100.webui.platform.ShellResult
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -46,6 +47,32 @@ class DriverHelperLaunchTest {
         }
     }
 
+    @Test
+    fun helperExecutionKeepsInteractiveShellAlive() {
+        withLaunchers { launchers ->
+            launchers.install(launchers.artDalvik, "printf 'DALVIK_ART %s\\n' \"\$*\"")
+            val process = ProcessBuilder("sh").redirectErrorStream(true).start()
+            try {
+                process.outputStream.bufferedWriter().use { input ->
+                    input.write(launchers.rewrittenListCommand())
+                    input.newLine()
+                    input.write("printf 'SHELL_ALIVE:%s\\n' \"\$?\"")
+                    input.newLine()
+                }
+                val output = CompletableFuture.supplyAsync {
+                    process.inputStream.bufferedReader().use { it.readText() }
+                }.get(3, TimeUnit.SECONDS)
+
+                assertTrue(process.waitFor(3, TimeUnit.SECONDS), "interactive shell did not finish")
+                assertEquals(0, process.exitValue(), output)
+                assertTrue(output.contains("DALVIK_ART -cp "), output)
+                assertTrue(output.contains("SHELL_ALIVE:0"), output)
+            } finally {
+                process.destroyForcibly()
+            }
+        }
+    }
+
     private fun withLaunchers(block: (Launchers) -> Unit) {
         val root = Files.createTempDirectory("driver-helper-launch-")
         try {
@@ -68,6 +95,8 @@ class DriverHelperLaunchTest {
         }
 
         fun runListCommand(): String = runShell(rewrite(captureListCommand()))
+
+        fun rewrittenListCommand(): String = rewrite(captureListCommand())
 
         private fun captureListCommand(): String = runBlocking {
             var command = ""
