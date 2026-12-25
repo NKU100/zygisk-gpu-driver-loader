@@ -226,6 +226,8 @@ companion 最多管理 128 个队列，使用一个接收线程，进程退出�
 命令接口。该设备已验证 `HookInstalled`、`Loaded` 与 `SystemFallback` 持久化，同时
 GPU 提交和 4096 字节回读通过。WebUI 现有日志页读取此文件；页面呈现仍需实机验证。
 
+后续模板同步已将持久日志迁移为 `logs/YYYY-MM-DD[-N].log` 日期分页；以上记录保留当时的验收状态。
+
 主机测试入口为 `sh scripts/test-native.sh`。安装检查为
 `sh scripts/test-module-install.sh <module-debug.zip>`，会运行包内实际安装脚本和校验。
 

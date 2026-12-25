@@ -20,7 +20,12 @@ c++ -std=c++20 -pthread "$tests/companion_fd_transfer_test.cpp" module/src/main/
 "$native_test_dir/companion"
 c++ -std=c++20 -pthread "$tests/runtime_log_test.cpp" -o "$native_test_dir/runtime-log"
 "$native_test_dir/runtime-log"
-awk '/^static ssize_t write_all\(/ { capture=1 } /^static constexpr off_t LOG_MAX_BYTES/ { capture=1 } /^static void companion_appendLog\(/ { capture=1 } capture { print } capture && /^}/ { capture=0 } /^static constexpr off_t LOG_TRIM_BYTES/ { capture=0 }' module/src/main/cpp/zygisk_module.cpp > "$native_test_dir/example_log_fixture.h"
+mkdir -p "$native_test_dir/data"
+{
+  printf '#define DATA_DIR "%s/data"\n' "$native_test_dir"
+  awk '/^static ssize_t write_all\(/ { capture=1 } capture { print } capture && /^}/ { exit }' module/src/main/cpp/zygisk_module.cpp
+  awk '/^#define LOG_DIR/ { capture=1 } /^static void companion_handler\(/ { exit } capture { print }' module/src/main/cpp/zygisk_module.cpp
+} > "$native_test_dir/example_log_fixture.h"
 c++ -std=c++20 -pthread -I"$native_test_dir" "$tests/persistent_log_test.cpp" -o "$native_test_dir/persistent-log"
 "$native_test_dir/persistent-log"
 c++ -std=c++20 "$tests/driver_bundle_test.cpp" -o "$native_test_dir/bundle"

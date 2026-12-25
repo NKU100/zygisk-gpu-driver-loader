@@ -96,10 +96,10 @@ Add platform-specific behavior by declaring the `expect` contract in `commonMain
 
 - `AppContainer` constructs repositories, controllers, and `PackageActions` once for the application.
 - `AppViewModel` owns the container, starts loads, and synchronizes target packages and driver repositories from `ModuleController` into `AppsController` and `DriversController`.
-- `FileStore`, `CommandRunner`, and `PackageInventory` isolate platform access for host tests.
+- `FileStore`, `LogFileStore`, `CommandRunner`, and `PackageInventory` isolate platform access for host tests.
 - `ConfigRepository` preserves `ModuleConfig` JSON fields and defaults at `/data/adb/<moduleId>/config.json`; the application supplies a root executor so production config saves remain atomic for native readers and driver-management mutations.
 - `ModuleRepository` reads runtime metadata from `module.prop` and rewrites stable/beta `updateJson` URLs.
-- `LogRepository` reads and clears `/data/adb/<moduleId>/module.log`; parsing and filtering remain pure common code.
+- `LogRepository` lists and reads `/data/adb/<moduleId>/logs/YYYY-MM-DD[-N].log` pages, returning at most the last 1000 lines per page; parsing and filtering remain pure common code. Legacy `module.log` files are ignored.
 - `PackageActions` validates package names and builds quoted launch, force-stop, and restart commands.
 - `DriverRepository` validates archives and root-owned driver records; `DriversController` owns installed drivers, local ZIP selection, repository releases, download progress, and binding updates.
 - Controllers apply optimistic config/channel updates, roll back on write failure, and report failures through toast.
@@ -107,13 +107,16 @@ Add platform-specific behavior by declaring the `expect` contract in `commonMain
 
 ### UI Architecture
 
-- **Entry**: `ui/App.kt` creates `AppViewModel`, owns `MainPagerState`, `ShellBackState`, and the two hoisted `SearchPanelState` instances.
-- **Navigation**: JetBrains Navigation 3 with `Route.Main`, `Route.About`, `Route.Drivers`, `Route.ThemeSettings`, and `Route.AppProfile(packageName)`.
-- **Shell**: `ui/shell/AppShell.kt` owns the explicit four-tab Pager layout, bottom bar, and fixed `AppsSearchOverlay` / `LogsSearchOverlay` slots above the main Scaffold.
-- **Tabs**: Home, Apps, Logs, and Settings (`BottomTab` enum). `PlaceholderPage` and per-page back handlers are intentionally absent.
-- **Search**: `SearchPanelState` owns animation phase and anchor offset; `SearchDomainState` owns query and result status. Query and results stay intact during collapse and clear only when the collapse animation settles.
-- **Bottom bar**: hidden whenever the active tab's search panel is not `Collapsed`; it never applies IME inset padding, so it cannot rise above the keyboard. Overlays are composed after the main Scaffold and draw above the bar.
-- **Back**: `resolveBack` uses fixed priority `HideIme`, `PopRoute`, `CollapseSearch`, `GoHome`, `Exit`. Android handles routes through `NavDisplay` and shell state through the root dispatcher; wasmJs uses one history adapter.
+- **Entry**: `ui/App.kt` creates `AppViewModel`, owns `MainPagerState`, `ShellBackState`, and the hoisted Apps `SearchPanelState`.
+- **Navigation**: JetBrains Navigation 3 with `Route.Main`, `Route.Logs`, `Route.About`, `Route.Drivers`, `Route.ThemeSettings`, and `Route.AppProfile(packageName)`.
+- **Shell**: `ui/shell/AppShell.kt` owns the explicit three-tab Pager layout, bottom bar, and `AppsSearchOverlay` above the main Scaffold.
+- **Tabs**: Home, Apps, and Settings (`BottomTab` enum). Logs opens from the Apps top bar and GPU driver management opens from Settings. Navigation state stays in the central back coordinator; overlays use `OverlayBackHandler`.
+- **Search**: `SearchPanelState` owns animation phase and anchor offset; `SearchDomainState` owns query and result status. Query and results stay intact during collapse and clear only when the collapse animation settles. The Apps and Logs top bars use `SearchTriggerButton`, which preserves the WebView IME primer. The Apps search panel lives in the shell; the Logs search panel lives in `LogsRoute`.
+- **Apps**: KernelSU-style top bar actions for logs, search, sorting, and overflow options. `AppsController` owns filter, search, and sort state. Target packages sort ahead of the selected app-name or package-name order, with optional reverse ordering.
+- **Drivers**: `Route.Drivers` and `DriversController` retain the downstream GPU driver workflow for local ZIP import, repository downloads, installed driver management, and per-app bindings.
+- **Logs**: `LogsRoute` owns search, scroll, and detail-dialog state. A Miuix dropdown selects the active dated log page, search and level filtering apply to the current page, refresh happens on entry and via pull-to-refresh, and no polling is used. The newest page is cleared while older pages are deleted. Log entries use KernelSU-style cards with severity/PID/TID tags and open a Miuix `GlassDialog` containing the selectable raw line.
+- **Bottom bar**: hidden whenever the Apps search panel is not `Collapsed`; it never applies IME inset padding, so it cannot rise above the keyboard. The Apps overlay is composed after the main Scaffold and draws above the bar. Routes cover the shell and bottom bar.
+- **Back**: route-level overlays such as dialogs and Logs search register before the root dispatcher. Otherwise `resolveBack` uses fixed priority `HideIme`, `PopRoute`, `CollapseSearch`, `GoHome`, `Exit`. Android handles routes through `NavDisplay` and shell state through the root dispatcher; wasmJs uses one history adapter.
 - **Text input**: pages call semantic bridge composables. Only the wasmJs actual creates DOM nodes or handles Android WebView focus/composition quirks.
 - **Theme and i18n**: Compose Resources provide English and Simplified Chinese. Theme mode, Monet colors, page scale, blur effects, floating bottom bar, and navigation badge map to `ModuleConfig`.
 
