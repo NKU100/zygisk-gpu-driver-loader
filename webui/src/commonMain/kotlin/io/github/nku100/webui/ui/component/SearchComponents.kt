@@ -204,6 +204,15 @@ fun SearchAnchor(
     val boxHeight = remember { mutableStateOf(0.dp) }
     val currentOnExpand by rememberUpdatedState(onExpand)
     val phase = state.phase
+    val currentIsActive by rememberUpdatedState(isActive)
+    val currentPhase by rememberUpdatedState(phase)
+    val currentActivate by rememberUpdatedState {
+        if (currentIsActive && currentPhase == SearchPanelPhase.Collapsed) {
+            primeSearchImeFocus()
+        }
+        state.expand()
+        currentOnExpand()
+    }
     val glassProgress = animateFloatAsState(
         targetValue = if (enableBlur && isContentScrolled && blurBackdrop != null) 1f else 0f,
         animationSpec = tween(450, easing = LinearEasing),
@@ -228,8 +237,7 @@ fun SearchAnchor(
             }
             .pointerInput(Unit) {
                 detectTapGestures {
-                    state.expand()
-                    currentOnExpand()
+                    currentActivate()
                 }
             }
     ) {
@@ -243,10 +251,7 @@ fun SearchAnchor(
         if (isActive && (phase == SearchPanelPhase.Collapsed || phase == SearchPanelPhase.Expanding)) {
             SearchImeFocusPrimer(
                 active = phase == SearchPanelPhase.Collapsed,
-                onActivate = {
-                    state.expand()
-                    currentOnExpand()
-                },
+                onActivate = { currentActivate() },
                 modifier = Modifier.matchParentSize(),
             )
         }
@@ -273,8 +278,16 @@ fun SearchTriggerButton(
     isActive: Boolean = true,
 ) {
     val currentOnClick by rememberUpdatedState(onClick)
+    val currentIsActive by rememberUpdatedState(isActive)
+    val currentPhase by rememberUpdatedState(phase)
+    val currentActivate by rememberUpdatedState {
+        if (currentIsActive && currentPhase == SearchPanelPhase.Collapsed) {
+            primeSearchImeFocus()
+        }
+        currentOnClick()
+    }
     Box(modifier = modifier) {
-        GlassIconButton(onClick = currentOnClick) {
+        GlassIconButton(onClick = { currentActivate() }) {
             Icon(
                 imageVector = MiuixIcons.Symbol.Search.toImageVector(),
                 contentDescription = label,
@@ -285,7 +298,7 @@ fun SearchTriggerButton(
         if (isActive && (phase == SearchPanelPhase.Collapsed || phase == SearchPanelPhase.Expanding)) {
             SearchImeFocusPrimer(
                 active = phase == SearchPanelPhase.Collapsed,
-                onActivate = currentOnClick,
+                onActivate = { currentActivate() },
                 modifier = Modifier.matchParentSize(),
             )
         }

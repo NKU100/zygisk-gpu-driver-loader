@@ -49,8 +49,8 @@ Driver archive validation and import behavior are covered there and in `module/s
 
 Choose verification by the changed path:
 
-- **Android APK / Magisk path**: use a rooted Magisk AVD (or physical device) and verify the built APK.
-- **KernelSU WebView path**: verify packaged `webroot/` assets in KernelSU manager v3.3.2+ on a physical device.
+- **Android APK / Magisk path**: use a rooted Android AVD (or physical device) and verify the built APK.
+- **KernelSU WebView path**: verify packaged `webroot/` assets in KernelSU manager v3.3.2+ on a physical device or KernelSU AVD.
 - **Browser preview**: not a supported target or verification path.
 
 Run the narrowest relevant build and tests first, then install the resulting artifact on the appropriate target when feasible. A successful compile or host test does not prove WebView integration.
@@ -64,7 +64,7 @@ For KernelSU WebView checks, confirm:
 - Config, `module.prop`, and log access through `ksu.io()`
 - Application inventory and icons through `ksu.pm()` and `ksu://icon/`
 
-Filter device logs to the relevant process and time window. When environment details affect the result, record Android API, ABI, system-image type, page size, root implementation, KernelSU version, and WebView version. Root AVD setup and staged-module guidance are in `.agents/skills/root-avd/SKILL.md`.
+Filter device logs to the relevant process and time window. When environment details affect the result, record Android API, ABI, system-image type, page size, root implementation, KernelSU version, and WebView version.
 
 ## Architecture
 
@@ -114,7 +114,7 @@ Add platform-specific behavior by declaring the `expect` contract in `commonMain
 - **Search**: `SearchPanelState` owns animation phase and anchor offset; `SearchDomainState` owns query and result status. Query and results stay intact during collapse and clear only when the collapse animation settles. The Apps and Logs top bars use `SearchTriggerButton`, which preserves the WebView IME primer. The Apps search panel lives in the shell; the Logs search panel lives in `LogsRoute`.
 - **Apps**: KernelSU-style top bar actions for logs, search, sorting, and overflow options. `AppsController` owns filter, search, and sort state. Target packages sort ahead of the selected app-name or package-name order, with optional reverse ordering.
 - **Drivers**: `Route.Drivers` and `DriversController` retain the downstream GPU driver workflow for local ZIP import, repository downloads, installed driver management, and per-app bindings.
-- **Logs**: `LogsRoute` owns search, scroll, and detail-dialog state. A Miuix dropdown selects the active dated log page, search and level filtering apply to the current page, refresh happens on entry and via pull-to-refresh, and no polling is used. The newest page is cleared while older pages are deleted. Log entries use KernelSU-style cards with severity/PID/TID tags and open a Miuix `GlassDialog` containing the selectable raw line.
+- **Logs**: `LogsRoute` owns search, scroll, and detail-dialog state. A Miuix dropdown selects the active log file, search and level filtering apply to the selected file, refresh happens on entry and via pull-to-refresh, and no polling is used. The newest file is cleared while older files are deleted. Log entries use KernelSU-style cards with severity/PID/TID tags and open a Miuix `GlassDialog` containing the selectable raw line.
 - **Bottom bar**: hidden whenever the Apps search panel is not `Collapsed`; it never applies IME inset padding, so it cannot rise above the keyboard. The Apps overlay is composed after the main Scaffold and draws above the bar. Routes cover the shell and bottom bar.
 - **Back**: route-level overlays such as dialogs and Logs search register before the root dispatcher. Otherwise `resolveBack` uses fixed priority `HideIme`, `PopRoute`, `CollapseSearch`, `GoHome`, `Exit`. Android handles routes through `NavDisplay` and shell state through the root dispatcher; wasmJs uses one history adapter.
 - **Text input**: pages call semantic bridge composables. Only the wasmJs actual creates DOM nodes or handles Android WebView focus/composition quirks.

@@ -18,6 +18,8 @@ internal actual fun SearchClearFocusGuard(
     modifier: Modifier,
 ) = Unit
 
+internal actual fun primeSearchImeFocus() = Unit
+
 @Composable
 internal actual fun EditableInputField(
     value: String,

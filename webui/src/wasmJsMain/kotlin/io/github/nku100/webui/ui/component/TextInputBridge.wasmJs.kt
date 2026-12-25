@@ -3,7 +3,9 @@ package io.github.nku100.webui.ui.component
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -17,6 +19,7 @@ import kotlin.js.JsString
 import kotlinx.browser.document
 import kotlinx.browser.window
 import org.w3c.dom.HTMLDivElement
+import org.w3c.dom.HTMLElement
 import org.w3c.dom.HTMLInputElement
 import org.w3c.dom.events.Event
 import org.w3c.dom.events.MouseEvent
@@ -25,6 +28,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @JsFun("() => /Android.*;\\s*wv\\)/i.test(navigator.userAgent)")
 private external fun detectAndroidWebViewJs(): Boolean
+
+@JsFun("() => document.hasFocus()")
+private external fun documentHasFocusJs(): Boolean
 
 @JsFun(
     """() => {
@@ -187,6 +193,109 @@ internal object WebViewTextInputBridge {
 
 private const val ClearTapSlopPx = 8
 
+@JsFun(
+    """() => {
+        const id = 'webview-search-ime-primer';
+        let field = document.getElementById(id);
+        if (!field) {
+            field = document.createElement('input');
+            field.id = id;
+            field.type = 'text';
+            field.setAttribute('inputmode', 'search');
+            field.setAttribute('enterkeyhint', 'search');
+            field.setAttribute('autocomplete', 'off');
+            field.setAttribute('autocorrect', 'off');
+            field.setAttribute('autocapitalize', 'off');
+            field.setAttribute('spellcheck', 'false');
+            field.setAttribute('aria-hidden', 'true');
+            field.setAttribute('tabindex', '-1');
+            Object.assign(field.style, {
+                position: 'fixed', left: '0px', top: '0px',
+                width: '1px', height: '1px', padding: '0', margin: '0',
+                border: '0', outline: '0', opacity: '0',
+                pointerEvents: 'none', background: 'transparent',
+                color: 'transparent', caretColor: 'transparent',
+                fontSize: '16px'
+            });
+            field.addEventListener('blur', () => field.remove(), { once: true });
+            document.body.append(field);
+            window.setTimeout(() => {
+                if (document.activeElement === field) field.blur();
+                field.remove();
+            }, 1500);
+        }
+        field.focus();
+    }"""
+)
+private external fun primeSearchImeFocusJs()
+
+internal actual fun primeSearchImeFocus() {
+    if (!WebViewTextInputBridge.isAndroidWebView()) return
+    WebViewTextInputBridge.ensureTracking()
+    primeSearchImeFocusJs()
+}
+
+private class SearchImeFocusSurface {
+    private var element: HTMLDivElement? = null
+    private var isActive: () -> Boolean = { false }
+    private var onActivate: () -> Unit = {}
+    private var attached = false
+
+    // Listening on window keeps the overlay element free of mouse-button listeners, so Chromium's
+    // touch adjustment does not treat it as a clickable target for touches on adjacent canvas buttons.
+    private val clickListener: (Event) -> Unit = { event ->
+        if (attached) {
+            val target = element
+            if (target != null && event.target === target && isActive()) {
+                onActivate()
+            }
+            refresh()
+        }
+    }
+
+    private val blurListener: (Event) -> Unit = {
+        if (attached) refresh()
+    }
+
+    private val visibilityListener: (Event) -> Unit = {
+        if (attached) refresh()
+    }
+
+    fun attach(
+        element: HTMLDivElement,
+        isActive: () -> Boolean,
+        onActivate: () -> Unit,
+    ) {
+        detach()
+        this.element = element
+        this.isActive = isActive
+        this.onActivate = onActivate
+        attached = true
+        window.addEventListener("click", clickListener)
+        window.addEventListener("blur", blurListener)
+        document.addEventListener("visibilitychange", visibilityListener)
+        refresh()
+    }
+
+    fun refresh() {
+        val target = element ?: return
+        val pointerEvents = if (attached && isActive() && !documentHasFocusJs()) "auto" else "none"
+        target.style.setProperty("pointer-events", pointerEvents)
+        (target.parentElement as? HTMLElement)?.style?.setProperty("pointer-events", pointerEvents)
+    }
+
+    fun detach() {
+        if (!attached) return
+        attached = false
+        window.removeEventListener("click", clickListener)
+        window.removeEventListener("blur", blurListener)
+        document.removeEventListener("visibilitychange", visibilityListener)
+        element = null
+        isActive = { false }
+        onActivate = {}
+    }
+}
+
 @Composable
 internal actual fun SearchImeFocusPrimer(
     active: Boolean,
@@ -198,45 +307,28 @@ internal actual fun SearchImeFocusPrimer(
 
     val currentActive by rememberUpdatedState(active)
     val currentOnActivate by rememberUpdatedState(onActivate)
+    val surface = remember { SearchImeFocusSurface() }
+
+    DisposableEffect(surface) {
+        onDispose { surface.detach() }
+    }
 
     HtmlElementView(
         factory = {
-            (document.createElement("input") as HTMLInputElement).apply {
-                setAttribute("type", "text")
-                setAttribute("inputmode", "search")
-                setAttribute("enterkeyhint", "search")
-                setAttribute("autocomplete", "off")
-                setAttribute("autocorrect", "off")
-                setAttribute("autocapitalize", "off")
-                setAttribute("spellcheck", "false")
+            (document.createElement("div") as HTMLDivElement).apply {
                 setAttribute("aria-hidden", "true")
-                setAttribute("tabindex", "-1")
                 style.setProperty("width", "100%")
                 style.setProperty("height", "100%")
-                style.setProperty("padding", "0")
-                style.setProperty("margin", "0")
-                style.setProperty("border", "0")
-                style.setProperty("outline", "0")
-                style.setProperty("opacity", "0")
                 style.setProperty("background", "transparent")
-                style.setProperty("color", "transparent")
-                style.setProperty("caret-color", "transparent")
-                style.setProperty("font-size", "16px")
-                style.setProperty("pointer-events", if (currentActive) "auto" else "none")
-
-                addEventListener("focus", {
-                    if (currentActive && !hasAttribute("data-ime-primer-activated")) {
-                        setAttribute("data-ime-primer-activated", "true")
-                        style.setProperty("pointer-events", "none")
-                        currentOnActivate()
-                    }
-                })
+                surface.attach(
+                    element = this,
+                    isActive = { currentActive },
+                    onActivate = { currentOnActivate() },
+                )
             }
         },
         modifier = modifier,
-        update = { input ->
-            input.style.setProperty("pointer-events", if (active) "auto" else "none")
-        },
+        update = { surface.refresh() },
     )
 }
 
