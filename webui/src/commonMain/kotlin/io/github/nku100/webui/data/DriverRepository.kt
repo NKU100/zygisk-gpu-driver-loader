@@ -523,6 +523,9 @@ object DriverRepository {
     // validation or system-CA HTTPS; a C++ list helper (~35ms) was deferred to
     // avoid maintaining another per-ABI executable. download must stay on
     // app_process because Conscrypt needs Android Runtime JNI.
+    // Run the helper inside a subshell so it cannot replace the interactive
+    // shell libsu uses to delimit jobs. A top-level exec skips libsu's exit
+    // marker and makes ksu.exec report exit code 1 even when the helper succeeds.
     private fun helperInvocation(arguments: List<String>, preferDalvikVm64: Boolean): String {
         val dexPath = ModuleInfo.MODULE_PROP_PATH.substringBeforeLast('/') + "/$HELPER_DEX"
         val quotedArguments = arguments.joinToString(" ") { quote(it) }
@@ -530,7 +533,7 @@ object DriverRepository {
         val appProcessCommand = "CLASSPATH=${quote(dexPath)} exec ${quote(APP_PROCESS)} " +
             "${quote("/system/bin")} ${quote(HELPER_CLASS)} $quotedArguments"
         return buildString {
-            append("{ ")
+            append("( ")
             if (preferDalvikVm64) {
                 append("for runtime in ")
                 append(DALVIK_VM64_CANDIDATES.joinToString(" ") { quote(it) })
@@ -540,7 +543,7 @@ object DriverRepository {
             }
             append("if [ -x ${quote(APP_PROCESS)} ]; then ")
             append(appProcessCommand)
-            append("; fi; exit 127; }")
+            append("; fi; exit 127; )")
         }
     }
 
