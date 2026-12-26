@@ -95,7 +95,7 @@ Add platform-specific behavior by declaring the `expect` contract in `commonMain
 ### Data and State
 
 - `AppContainer` constructs repositories, controllers, and `PackageActions` once for the application.
-- `AppViewModel` owns the container, starts loads, and synchronizes target packages and driver repositories from `ModuleController` into `AppsController` and `DriversController`.
+- `AppViewModel` owns the container, starts loads, and synchronizes target packages and configured packages into `AppsController`, and driver configuration into `DriversController`.
 - `FileStore`, `LogFileStore`, `CommandRunner`, and `PackageInventory` isolate platform access for host tests.
 - `ConfigRepository` preserves `ModuleConfig` JSON fields and defaults at `/data/adb/<moduleId>/config.json`; the application supplies a root executor so production config saves remain atomic for native readers and driver-management mutations.
 - `ModuleRepository` reads runtime metadata from `module.prop` and rewrites stable/beta `updateJson` URLs.
@@ -112,7 +112,7 @@ Add platform-specific behavior by declaring the `expect` contract in `commonMain
 - **Shell**: `ui/shell/AppShell.kt` owns the explicit three-tab Pager layout, bottom bar, and `AppsSearchOverlay` above the main Scaffold.
 - **Tabs**: Home, Apps, and Settings (`BottomTab` enum). Logs opens from the Apps top bar and GPU driver management opens from Settings. Navigation state stays in the central back coordinator; overlays use `OverlayBackHandler`.
 - **Search**: `SearchPanelState` owns animation phase and anchor offset; `SearchDomainState` owns query and result status. Query and results stay intact during collapse and clear only when the collapse animation settles. The Apps and Logs top bars use `SearchTriggerButton`, which preserves the WebView IME primer. The Apps search panel lives in the shell; the Logs search panel lives in `LogsRoute`.
-- **Apps**: KernelSU-style top bar actions for logs, search, sorting, and overflow options. `AppsController` owns filter, search, and sort state. Target packages sort ahead of the selected app-name or package-name order, with optional reverse ordering.
+- **Apps**: KernelSU-style top bar actions for logs, search, sorting, and overflow options. `AppsController` owns filter, search, and sort state. Target packages sort first, packages with non-default `PackageSettings` sort second, and remaining apps follow the selected app-name or package-name order, with optional reverse ordering. System apps stay visible when targeted or configured.
 - **Drivers**: `Route.Drivers` and `DriversController` retain the downstream GPU driver workflow for local ZIP import, repository downloads, installed driver management, and per-app bindings.
 - **Logs**: `LogsRoute` owns search, scroll, and detail-dialog state. A Miuix dropdown selects the active log file, search and level filtering apply to the selected file, refresh happens on entry and via pull-to-refresh, and no polling is used. The newest file is cleared while older files are deleted. Log entries use KernelSU-style cards with severity/PID/TID tags and open a Miuix `GlassDialog` containing the selectable raw line.
 - **Bottom bar**: hidden whenever the Apps search panel is not `Collapsed`; it never applies IME inset padding, so it cannot rise above the keyboard. The Apps overlay is composed after the main Scaffold and draws above the bar. Routes cover the shell and bottom bar.
