@@ -3,7 +3,7 @@
 // Resolving the linker exports directly avoids the upstream instruction walk, which leaves a
 // libdl code page writable and executable; integrity checks such as PairIP treat that as tampering.
 static bool gpu_resolve_linker_symbols_directly() {
-    if (android_get_device_api_level() < 28) return false;
+    if (android_get_device_api_level() < __ANDROID_API__) return false;
     void *linkerHandle = dlopen("ld-android.so", RTLD_LAZY | RTLD_NOLOAD);
     void *libdlHandle = dlopen("libdl_android.so", RTLD_LAZY | RTLD_NOLOAD);
     if (!linkerHandle || !libdlHandle) return false;
@@ -29,7 +29,7 @@ __attribute__((constructor)) static void gpu_resolve_linker_symbols_on_load() {
 #else
 // Zygisk loads the module in the default namespace, where the linker exports are directly reachable.
 extern "C" void gpu_initialize_linker_symbols() {
-    if (android_get_device_api_level() < 28) return;
+    if (android_get_device_api_level() < __ANDROID_API__) return;
     if (gpu_resolve_linker_symbols_directly()) {
         __android_log_print(ANDROID_LOG_DEBUG, MODULE_LOG_TAG, "linker symbols resolved directly");
         return;

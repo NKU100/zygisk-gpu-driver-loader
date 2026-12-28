@@ -4,7 +4,8 @@
 
 ## 环境与兼容性
 
-- Android 9 或更新版本，Qualcomm Adreno GPU，目标应用为 64 位 ARM 进程。
+- 模块 ZIP 和配置 APK 均要求 Android 12（API 31）或更高版本。
+- 设备使用 Qualcomm Adreno GPU，目标应用为 64 位 ARM 进程。
 - 使用 Magisk 或 KernelSU，并启用可用的 Zygisk 实现。KernelSU 本身不提供 Zygisk。
 - 目标应用通过系统 Vulkan loader 加载驱动。自行加载私有 Vulkan 实现的应用不保证可拦截。
 - OpenGL ES、32 位应用、x86、RISC-V 和非 Adreno GPU 不支持自定义驱动加载。模块包含这些 ABI 的基础库，不代表它们支持换驱动。

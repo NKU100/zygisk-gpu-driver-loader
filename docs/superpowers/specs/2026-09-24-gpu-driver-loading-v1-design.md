@@ -16,7 +16,7 @@ API 36 实测可以从 App 的私有目录加载 helper；此结论不代表其�
 - 从本地选择 AdrenoTools 驱动 ZIP，解压并登记已安装驱动。
 - 为每个目标 App 选择一个已安装驱动。
 - 在 `preAppSpecialize()` 阶段完成校验和暂存，在 `postAppSpecialize()` 阶段安装系统 Vulkan loader 的 PLT 拦截。
-- 只支持 Android 9+、arm64-v8a、Qualcomm Adreno、Vulkan。
+- 只支持 Android 12+（API 31）、arm64-v8a、Qualcomm Adreno、Vulkan。
 - 失败时保留系统默认 Vulkan 驱动，不影响未选中的 App。
 
 网络下载、Release API、驱动镜像、Qualcomm 提取驱动和非 Adreno 设备均不属于本阶段。
@@ -249,7 +249,7 @@ GPU 填充和回读，`Loaded` 持久化且私有映射可见。Qualcomm 包仅�
 1. 构建 arm64 Debug 模块，检查 ZIP 中包含主 Zygisk 库和两个 hook 库，不包含第三方驱动二进制。
 2. 在 WebUI 和 Android APK 各导入一个合法的 AdrenoTools ZIP，确认索引和目录内容一致。
 3. 导入包含路径穿越、缺少 `meta.json`、缺少库文件和错误 ABI 的 ZIP，确认全部拒绝且不影响已有驱动。
-4. 在 Android 9+ arm64 Adreno 真机绑定一个目标 App，确认未选中的 App 未安装 hook，目标 App 记录了驱动路径、`libraryName` 和加载结果。
+4. 在 Android 12+ arm64 Adreno 真机绑定一个目标 App，确认未选中的 App 未安装 hook，目标 App 记录了驱动路径、`libraryName` 和加载结果。
 5. 确认目标 App 能正常创建 Vulkan instance 和枚举物理设备。
 6. 删除或破坏已绑定驱动，确认目标 App 能回退到系统驱动且不会导致启动崩溃。
 7. 在没有驱动目录、非 arm64、非目标包、`enabled=false`、KGSL 型号缺失/未知及非 Adreno 型号时验证安全退出。

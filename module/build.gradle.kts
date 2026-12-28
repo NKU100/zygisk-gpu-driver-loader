@@ -112,6 +112,7 @@ androidComponents.onVariants { variant ->
     val variantLowered = variant.name.lowercase()
     val variantCapped = variant.name.replaceFirstChar { it.titlecase() }
     val buildTypeLowered = variant.buildType?.lowercase() ?: "debug"
+    val minApiLevel = variant.minSdk.apiLevel
     val supportedAbis = abiList.joinToString(" ") {
         when (it) {
             "arm64-v8a" -> "arm64"
@@ -139,7 +140,7 @@ androidComponents.onVariants { variant ->
     val driverHelperDex = tasks.register<BuildDriverHelperDex>("buildDriverHelperDex$variantCapped") {
         bootClasspath.set(sdk.bootClasspath)
         d8Jar.set(sdk.sdkDirectory.map { it.file("build-tools/$buildTools/lib/d8.jar") })
-        minApi.set(variant.minSdk.apiLevel)
+        minApi.set(minApiLevel)
         dexFile.set(layout.buildDirectory.file("intermediates/driver-helper/$variantLowered/driver-helper.dex"))
     }
     variant.artifacts.forScope(ScopedArtifacts.Scope.PROJECT)
@@ -157,6 +158,7 @@ androidComponents.onVariants { variant ->
         inputs.property("versionName", versionName)
         inputs.property("versionCode", versionCode)
         inputs.property("buildType", buildTypeLowered)
+        inputs.property("minApiLevel", minApiLevel)
         from(rootProject.layout.projectDirectory.dir("webui/build/dist/wasmJs/productionExecutable")) {
             into("webroot")
             // Exclude source maps (not needed on device) and empty composeResources dirs
@@ -208,6 +210,7 @@ androidComponents.onVariants { variant ->
             val tokens = mapOf(
                 "DEBUG" to if (buildTypeLowered == "debug") "true" else "false",
                 "SONAME" to moduleLibName,
+                "MIN_API" to minApiLevel.toString(),
                 "SUPPORTED_ABIS" to supportedAbis,
                 "MODULE_ID" to moduleId,
             )

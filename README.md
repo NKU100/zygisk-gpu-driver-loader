@@ -6,9 +6,11 @@
 
 ## 使用条件
 
-- Android 9 或更新版本、Qualcomm Adreno GPU、64 位 ARM 目标应用。
+- 模块 ZIP 和配置 APK 均要求 Android 12（API 31）或更高版本。
+- 自定义驱动需要 Qualcomm Adreno GPU 和 64 位 ARM 目标应用。
 - Magisk 或 KernelSU，并启用可用的 Zygisk 实现。KernelSU 需要另外安装 Zygisk 实现。
 - KernelSU 内嵌 WebUI 需要 KernelSU v3.3.2 或更高版本，并提供 `ksu.pm()` v1 与 `ksu.io()` v1。
+- 内嵌 WebUI 还需要系统 WebView 支持 [WasmGC 和 WebAssembly 异常处理](https://kotlinlang.org/docs/wasm-faq.html#which-browsers-support-kotlin-wasm)。旧设备打开白屏时，请先更新 Android System WebView。
 - 目标应用通过系统 Vulkan loader 加载驱动。OpenGL ES、32 位应用和非 Adreno GPU 不在自定义驱动加载范围内。
 - 选择与设备 GPU 和 Android 版本匹配的 AdrenoTools 驱动 ZIP。
 

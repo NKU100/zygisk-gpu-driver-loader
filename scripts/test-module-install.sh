@@ -45,6 +45,13 @@ sha256sum() {
     fi
 }
 
+if (API=30; . "$TMPDIR/customize.sh") >"$install_test_dir/unsupported.log" 2>&1 ||
+    ! grep -Fq 'API 31' "$install_test_dir/unsupported.log" || [ -e "$TMPDIR/verify.sh" ]; then
+    printf 'Expected API 30 to be rejected before extraction\n' >&2
+    exit 1
+fi
+
+API=31
 . "$TMPDIR/customize.sh"
 
 helper="$MODPATH/driver-helper.dex"
