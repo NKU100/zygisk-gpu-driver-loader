@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -75,22 +77,24 @@ internal fun DriverZipPickerDialog(
     onCancel: () -> Unit,
     onImport: () -> Unit,
 ) {
-    val picker = state.zipPicker
-    if (!picker.isOpen) return
+    if (!state.zipPicker.isOpen) return
 
-    val browseDirectory: (String) -> Unit = { path ->
-        if (path != picker.path && !picker.isLoading && !state.isBusy) {
-            onBrowseDirectory(path)
-        }
-    }
-
+    // The overlay host composes separately and can miss a directory result during its first frame.
+    val currentState by rememberUpdatedState(state)
     OverlayDialog(
         title = stringResource(Res.string.driver_picker_title),
         show = true,
         onDismissRequest = onCancel,
     ) {
+        val picker = currentState.zipPicker
+        val isBusy = currentState.isBusy
+        val canBrowse = !picker.isLoading && !isBusy
+        val browseDirectory: (String) -> Unit = { path ->
+            if (canBrowse && path != picker.path) onBrowseDirectory(path)
+        }
+
         OverlayBackHandler(backDepth = picker.breadcrumbPaths().size) {
-            if (!picker.isLoading && !state.isBusy) {
+            if (canBrowse) {
                 picker.parentPath()?.let(browseDirectory) ?: onCancel()
             }
         }
@@ -104,7 +108,7 @@ internal fun DriverZipPickerDialog(
                 BreadcrumbHeader(
                     picker = picker,
                     onBrowseDirectory = browseDirectory,
-                    enabled = !picker.isLoading && !state.isBusy,
+                    enabled = canBrowse,
                 )
                 Crossfade(
                     targetState = picker.copy(selectedFileName = null),
@@ -115,7 +119,7 @@ internal fun DriverZipPickerDialog(
                     DirectoryContent(
                         directory = directory,
                         picker = picker,
-                        isBusy = state.isBusy,
+                        isBusy = isBusy,
                         onBrowseDirectory = browseDirectory,
                         onSelectZip = onSelectZip,
                         onRetry = onRetry,
@@ -133,18 +137,15 @@ internal fun DriverZipPickerDialog(
                         text = stringResource(Res.string.cancel),
                         modifier = Modifier.weight(1f),
                         onClick = onCancel,
-                        enabled = !state.isBusy,
+                        enabled = !isBusy,
                     )
                     DriverPrimaryButton(
                         text = stringResource(
-                            if (state.isBusy) Res.string.driver_working else Res.string.driver_picker_import,
+                            if (isBusy) Res.string.driver_working else Res.string.driver_picker_import,
                         ),
                         modifier = Modifier.weight(1f),
                         onClick = onImport,
-                        enabled = picker.selectedZipPath != null &&
-                            !picker.isLoading &&
-                            picker.error == null &&
-                            !state.isBusy,
+                        enabled = canBrowse && picker.selectedZipPath != null && picker.error == null,
                     )
                 }
             }
