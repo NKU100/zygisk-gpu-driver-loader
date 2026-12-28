@@ -66,6 +66,7 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -86,7 +87,8 @@ fun AppShell(
         if (moduleState.configReady) appsState.installedTargetCount else null
     }
     val enableFloatingBottomBar = config.enableFloatingBottomBar
-    val enableFloatingBottomBarBlur = config.enableFloatingBottomBarBlur && enableFloatingBottomBar
+    val enableFloatingBottomBarBlur = enableFloatingBottomBar && config.enableFloatingBottomBarBlur &&
+        isRuntimeShaderSupported()
     val navigator = LocalNavigator.current
 
     val appsScrollBehavior = MiuixScrollBehavior()
