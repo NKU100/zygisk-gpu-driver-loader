@@ -10,6 +10,7 @@ import io.github.nku100.webui.platform.RootEnvironment
 import io.github.nku100.webui.platform.RootImplementation
 import io.github.nku100.webui.ui.screen.settings.UpdateChannel
 import io.github.nku100.webui.ui.theme.ThemeMode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
@@ -41,6 +42,28 @@ class ModuleControllerTest {
         author=Sample Author
         updateJson=https://github.com/example/sample/releases/latest/download/update.json
     """.trimIndent()
+
+    @Test
+    fun slowRootProbeDoesNotBlockOrOverwriteEditsAfterConfigLoads() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val repository = ConfigRepository(files)
+        val original = ModuleConfig(themeMode = "DARK", targetPackages = listOf("com.example.keep"))
+        repository.save(original)
+        val pendingRoot = CompletableDeferred<RootEnvironment>()
+        val controller = ModuleController(repository, ModuleRepository(files), { pendingRoot.await() }, {}, this)
+
+        controller.load()
+        yield()
+        controller.toggleTargetPackage("com.example.new", true)
+        yield()
+        val beforeRoot = repository.load()
+        pendingRoot.complete(RootEnvironment())
+        yield()
+
+        val expected = original.copy(targetPackages = listOf("com.example.keep", "com.example.new"))
+        assertEquals(expected, beforeRoot)
+        assertEquals(expected, controller.state.value.config)
+    }
 
     @Test
     fun loadPublishesConfigMetadataRootAndChannel() = runTest {

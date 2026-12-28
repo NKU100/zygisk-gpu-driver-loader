@@ -10,6 +10,8 @@ import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.ModuleRepository
 import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.platform.RootEnvironment
+import io.github.nku100.webui.platform.PackageInfo
+import io.github.nku100.webui.ui.screen.drivers.DriverAppsDraft
 import io.github.nku100.webui.ui.screen.drivers.DriverListStatus
 import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
 import io.github.nku100.webui.ui.screen.drivers.DriverSortType
@@ -20,6 +22,7 @@ import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DriversControllerTest {
@@ -131,6 +134,157 @@ class DriversControllerTest {
         val saved = configRepository.load().packageSettings.getValue("com.example.app")
         assertEquals(installed.driverId, saved.driverId)
         assertEquals("keep", saved.note)
+    }
+
+    @Test
+    fun batchSaveRequiresSuccessfulConfigLoadAndPreservesRestoredSettingsAfterRetry() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.CONFIG_PATH to "{"))
+        val repository = ConfigRepository(files)
+        val module = createModuleController(files, repository, this)
+        val drivers = DriversController(module, this, listInstalled = { listOf(installed) })
+        drivers.load()
+        yield()
+        val packages = listOf(PackageInfo("com.example.new", "New"))
+        val unsafeDraft = DriverAppsDraft.create(installed.driverId, packages, ModuleConfig())
+            .toggle("com.example.new")
+        module.load()
+        yield()
+        val original = ModuleConfig(
+            themeMode = "DARK",
+            targetPackages = listOf("com.example.keep"),
+            packageSettings = mapOf("com.example.keep" to PackageSettings(note = "keep")),
+        )
+        repository.save(original)
+
+        assertFalse(drivers.saveDriverApps(unsafeDraft))
+        module.setEnableBlur(!original.enableBlur)
+        yield()
+        assertEquals(original, repository.load())
+
+        module.load()
+        yield()
+        // Missing module.prop must not block a successful config retry.
+        val draft = DriverAppsDraft.create(installed.driverId, packages, module.state.value.config)
+            .toggle("com.example.new")
+        assertTrue(drivers.saveDriverApps(draft))
+        assertEquals(
+            original.copy(
+                targetPackages = original.targetPackages + "com.example.new",
+                packageSettings = original.packageSettings +
+                    ("com.example.new" to PackageSettings(driverId = installed.driverId)),
+            ),
+            repository.load(),
+        )
+    }
+
+    @Test
+    fun batchSaveDoesNotCreateAConfigUntilAbsenceIsConfirmed() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val repository = ConfigRepository(files)
+        val module = createModuleController(files, repository, this)
+        val drivers = DriversController(module, this, listInstalled = { listOf(installed) })
+        drivers.load()
+        yield()
+        val draft = DriverAppsDraft.create(
+            installed.driverId, listOf(PackageInfo("com.example.new", "New")), ModuleConfig(),
+        ).toggle("com.example.new")
+
+        assertFalse(drivers.saveDriverApps(draft))
+        assertFalse(files.exists(ModuleInfo.CONFIG_PATH))
+        module.load()
+        yield()
+        assertTrue(drivers.saveDriverApps(draft))
+        assertEquals(listOf("com.example.new"), repository.load().targetPackages)
+    }
+
+    @Test
+    fun savingDriverAppsAppliesOneAtomicConfigUpdate() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val configRepository = ConfigRepository(files)
+        val original = ModuleConfig(
+            targetPackages = listOf("com.example.on"),
+            packageSettings = mapOf(
+                "com.example.on" to PackageSettings(driverId = installed.driverId),
+                "com.example.other" to PackageSettings(driverId = "other-driver", note = "keep"),
+            ),
+        )
+        configRepository.save(original)
+        val moduleController = createModuleController(files, configRepository, CoroutineScope(coroutineContext))
+        moduleController.load()
+        yield()
+        val controller = DriversController(
+            moduleController = moduleController,
+            scope = CoroutineScope(coroutineContext),
+            listInstalled = { listOf(installed) },
+        )
+        controller.load()
+        yield()
+        val packages = listOf(
+            PackageInfo("com.example.on", "On App"),
+            PackageInfo("com.example.off", "Off App"),
+            PackageInfo("com.example.other", "Other App"),
+        )
+        val draft = DriverAppsDraft.create(installed.driverId, packages, original)
+            .toggle("com.example.on")
+            .toggle("com.example.off")
+
+        assertTrue(controller.saveDriverApps(draft))
+
+        val saved = configRepository.load()
+        assertEquals(setOf("com.example.off"), saved.targetPackages.toSet())
+        assertNull(saved.packageSettings["com.example.on"])
+        assertEquals(installed.driverId, saved.packageSettings.getValue("com.example.off").driverId)
+        assertEquals("other-driver", saved.packageSettings.getValue("com.example.other").driverId)
+        assertEquals("keep", saved.packageSettings.getValue("com.example.other").note)
+    }
+
+    @Test
+    fun savingDriverAppsFailureRestoresConfigAndLeavesDraftUnmodified() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val configRepository = ConfigRepository(files)
+        val original = ModuleConfig(
+            targetPackages = listOf("com.example.on"),
+            packageSettings = mapOf(
+                "com.example.on" to PackageSettings(driverId = installed.driverId),
+            ),
+        )
+        configRepository.save(original)
+        val toasts = mutableListOf<String>()
+        val moduleController = ModuleController(
+            configRepository = configRepository,
+            moduleRepository = ModuleRepository(files),
+            rootEnvironment = { RootEnvironment() },
+            toast = { toasts += it },
+            scope = CoroutineScope(coroutineContext),
+        )
+        moduleController.load()
+        yield()
+        val controller = DriversController(
+            moduleController = moduleController,
+            scope = CoroutineScope(coroutineContext),
+            listInstalled = { listOf(installed) },
+        )
+        controller.load()
+        yield()
+        val draft = DriverAppsDraft.create(
+            installed.driverId,
+            listOf(
+                PackageInfo("com.example.on", "On App"),
+                PackageInfo("com.example.off", "Off App"),
+            ),
+            original,
+        ).toggle("com.example.off")
+        files.failWrites = true
+
+        assertFalse(controller.saveDriverApps(draft))
+
+        assertEquals(original, moduleController.state.value.config)
+        assertEquals(original, configRepository.load())
+        assertTrue(draft.hasChanges)
+        assertTrue(toasts.isEmpty(), "The editor reports a single localized error for batch saves")
+        files.failWrites = false
+        assertTrue(controller.saveDriverApps(draft))
+        assertEquals(listOf("com.example.on", "com.example.off"), configRepository.load().targetPackages)
     }
 
     @Test

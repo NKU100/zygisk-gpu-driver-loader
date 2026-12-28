@@ -16,6 +16,7 @@ import io.github.nku100.webui.data.DriverRepository
 import io.github.nku100.webui.data.DriverSources
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.platform.awaitNextFrame
+import io.github.nku100.webui.ui.screen.drivers.DriverAppsDraft
 import io.github.nku100.webui.ui.screen.drivers.DriverDownloadUiState
 import io.github.nku100.webui.ui.screen.drivers.DriverListStatus
 import io.github.nku100.webui.ui.screen.drivers.DriverRepositoryReleases
@@ -74,6 +75,17 @@ class DriversController(
         val installed = _state.value.drivers
         moduleController.updateConfig { config ->
             config.withPackageDriver(packageName, driverId, installed) ?: config
+        }
+    }
+
+    suspend fun saveDriverApps(draft: DriverAppsDraft): Boolean {
+        if (_state.value.drivers.none { it.driverId == draft.driverId }) return false
+        return try {
+            moduleController.updateConfigAndWait(reportFailure = false) { config -> draft.applyTo(config) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            false
         }
     }
 

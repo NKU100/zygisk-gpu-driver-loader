@@ -3,7 +3,7 @@ package io.github.nku100.webui.ui.navigation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigation3.runtime.NavKey
@@ -90,7 +90,7 @@ class Navigator(
 
 @Composable
 fun rememberNavigator(startRoute: NavKey): Navigator {
-    return remember(startRoute) {
+    return retain(startRoute) {
         Navigator(startRoute)
     }
 }

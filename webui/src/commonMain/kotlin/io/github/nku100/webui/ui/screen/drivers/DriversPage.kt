@@ -87,7 +87,9 @@ import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -279,6 +281,7 @@ fun DriversPage(
                             DriverListItem(
                                 driver = driver,
                                 appCounts = bindingCounts[driver.driverId] ?: DriverAppCounts(),
+                                onClickBind = { actions.onOpenDriverApps(driver.driverId) },
                                 onClickUninstall = { confirmDeleteId = driver.driverId },
                             )
                         }
@@ -442,6 +445,7 @@ internal fun DriverListItem(
     driver: DriverInfo,
     appCounts: DriverAppCounts,
     modifier: Modifier = Modifier,
+    onClickBind: () -> Unit,
     onClickUninstall: () -> Unit,
 ) {
     val sourceLabel = driverSourceLabel(driver.source)
@@ -517,13 +521,25 @@ internal fun DriverListItem(
             thickness = 0.5.dp,
             color = colorScheme.outline.copy(alpha = 0.5f),
         )
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             DriverCardActionButton(
-                text = stringResource(Res.string.driver_uninstall),
-                icon = MiuixIcons.Symbol.Delete.toImageVector(),
-                modifier = Modifier.testTag("driver-uninstall-${driver.driverId}"),
-                onClick = onClickUninstall,
+                text = stringResource(Res.string.driver_apps_title),
+                icon = MiuixIcons.Symbol.Link.toImageVector(weight = SymbolWeights.Max),
+                modifier = Modifier.testTag("driver-bind-apps-${driver.driverId}"),
+                onClick = onClickBind,
             )
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                DriverCardActionButton(
+                    text = stringResource(Res.string.driver_uninstall),
+                    icon = MiuixIcons.Symbol.Delete.toImageVector(),
+                    modifier = Modifier.testTag("driver-uninstall-${driver.driverId}"),
+                    onClick = onClickUninstall,
+                )
+            }
         }
     }
 }

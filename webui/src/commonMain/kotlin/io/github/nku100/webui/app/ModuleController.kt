@@ -143,8 +143,10 @@ class ModuleController(
     internal fun updateConfig(transform: (ModuleConfig) -> ModuleConfig) =
         persistConfig(transform)
 
-    internal suspend fun updateConfigAndWait(transform: (ModuleConfig) -> ModuleConfig): Boolean =
-        persistConfigNow(transform)
+    internal suspend fun updateConfigAndWait(
+        reportFailure: Boolean = true,
+        transform: (ModuleConfig) -> ModuleConfig,
+    ): Boolean = persistConfigNow(transform, reportFailure)
 
     internal suspend fun <T> mutateConfigExternally(
         mutation: suspend () -> T,
@@ -225,10 +227,13 @@ class ModuleController(
         }
     }
 
-    private suspend fun persistConfigNow(transform: (ModuleConfig) -> ModuleConfig): Boolean {
+    private suspend fun persistConfigNow(
+        transform: (ModuleConfig) -> ModuleConfig,
+        reportFailure: Boolean = true,
+    ): Boolean {
         // A failed read leaves display defaults in memory. Never write them back as a full config.
         if (!_state.value.configReady) {
-            toast("Cannot save changes until the configuration is loaded.")
+            if (reportFailure) toast("Cannot save changes until the configuration is loaded.")
             return false
         }
         return configMutex.withLock {
@@ -248,7 +253,7 @@ class ModuleController(
                 throw error
             } catch (error: Throwable) {
                 restoreConfig(previous)
-                toast("Failed to save config: ${error.message ?: "unknown error"}")
+                if (reportFailure) toast("Failed to save config: ${error.message ?: "unknown error"}")
                 false
             }
         }

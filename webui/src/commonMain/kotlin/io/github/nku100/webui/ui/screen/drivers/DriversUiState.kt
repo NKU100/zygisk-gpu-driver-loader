@@ -31,6 +31,7 @@ data class DriverSortConfig(
 
 data class DriversActions(
     val onOpenRepositories: () -> Unit = {},
+    val onOpenDriverApps: (String) -> Unit = {},
     val onOpenZipPicker: () -> Unit = {},
     val onBrowseZipDirectory: (String) -> Unit = {},
     val onSelectZip: (DriverPathEntry) -> Unit = {},

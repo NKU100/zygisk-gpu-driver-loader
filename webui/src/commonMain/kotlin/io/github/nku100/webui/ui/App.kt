@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
@@ -37,6 +38,7 @@ import io.github.nku100.webui.ui.screen.BottomTab
 import io.github.nku100.webui.ui.screen.apps.AppProfileActions
 import io.github.nku100.webui.ui.screen.apps.AppProfilePage
 import io.github.nku100.webui.ui.screen.apps.AppProfileUiState
+import io.github.nku100.webui.ui.screen.drivers.DriverAppsRoute
 import io.github.nku100.webui.ui.screen.drivers.DriverRepositoriesPage
 import io.github.nku100.webui.ui.screen.drivers.DriversActions
 import io.github.nku100.webui.ui.screen.logs.LogsActions
@@ -76,6 +78,7 @@ fun App(viewModel: AppViewModel) {
     val driversActions = remember(container.driversController, navigator) {
         DriversActions(
             onOpenRepositories = { navigator.push(Route.DriverRepositories) },
+            onOpenDriverApps = { navigator.push(Route.DriverApps(it)) },
             onOpenZipPicker = { container.driversController.openDriverZipPicker() },
             onBrowseZipDirectory = { container.driversController.browseDriverZipDirectory(it) },
             onSelectZip = container.driversController::selectDriverZip,
@@ -219,6 +222,30 @@ fun App(viewModel: AppViewModel) {
                             bottomPadding = navigationBarBottomPadding(),
                             enableBlur = config.enableBlur,
                         )
+                    }
+                    entry<Route.DriverApps> { key ->
+                        val driver = driversState.drivers.firstOrNull { it.driverId == key.driverId }
+                        if (driver == null) {
+                            LaunchedEffect(key.driverId) {
+                                navigator.pop()
+                            }
+                        } else {
+                            GlassMenuHost {
+                                DriverAppsRoute(
+                                    driver = driver,
+                                    appsState = appsState,
+                                    moduleState = moduleState,
+                                    installedDrivers = driversState.drivers,
+                                    onBack = { navigator.pop() },
+                                    onRetry = {
+                                        if (!moduleState.configReady) container.moduleController.load()
+                                        if (appsState.packageListFailed) container.appsController.load()
+                                    },
+                                    saveScope = viewModel.viewModelScope,
+                                    onSave = container.driversController::saveDriverApps,
+                                )
+                            }
+                        }
                     }
                     entry<Route.ThemeSettings> {
                         ThemeSettingsPage(

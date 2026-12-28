@@ -111,6 +111,23 @@
     <string name="driver_sort_by_bound_apps">Configured apps</string>
     <string name="confirm_delete_driver">Are you sure you want to uninstall driver %1$s?</string>
 
+    <!-- DriverAppsPage -->
+    <string name="driver_apps_title">Select apps</string>
+    <string name="driver_apps_bound_other_driver">Another driver selected</string>
+    <string name="driver_apps_selected_driver">Selected driver: %1$s</string>
+    <string name="driver_apps_unconfigured">UNCONFIGURED</string>
+    <string name="driver_apps_show_modified">Show modified only</string>
+    <string name="driver_apps_discard_all">Discard all changes</string>
+    <string name="driver_apps_no_matches">No matching apps.</string>
+    <string name="driver_apps_config_load_failed">Could not load the module configuration</string>
+    <string name="driver_apps_save_failed">Could not save changes. Try again.</string>
+    <plurals name="driver_apps_save_count">
+        <item quantity="one">Save %1$d change</item>
+        <item quantity="other">Save %1$d changes</item>
+    </plurals>
+    <string name="driver_apps_unsaved_title">Discard changes?</string>
+    <string name="driver_apps_unsaved_message">Leaving this page will discard your unsaved changes.</string>
+
     <!-- AboutPage -->
     <string name="author">Author</string>
     <string name="license">License</string>

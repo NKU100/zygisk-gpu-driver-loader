@@ -111,6 +111,22 @@
     <string name="driver_sort_by_bound_apps">已配置应用数</string>
     <string name="confirm_delete_driver">确定要卸载驱动 %1$s 吗？</string>
 
+    <!-- DriverAppsPage -->
+    <string name="driver_apps_title">选择应用</string>
+    <string name="driver_apps_bound_other_driver">已选其他驱动</string>
+    <string name="driver_apps_selected_driver">已选驱动: %1$s</string>
+    <string name="driver_apps_unconfigured">未配置</string>
+    <string name="driver_apps_show_modified">仅显示已修改</string>
+    <string name="driver_apps_discard_all">放弃全部修改</string>
+    <string name="driver_apps_no_matches">没有匹配的应用。</string>
+    <string name="driver_apps_config_load_failed">无法读取模块配置</string>
+    <string name="driver_apps_save_failed">无法保存修改，请重试。</string>
+    <plurals name="driver_apps_save_count">
+        <item quantity="other">保存 %1$d 项修改</item>
+    </plurals>
+    <string name="driver_apps_unsaved_title">放弃修改？</string>
+    <string name="driver_apps_unsaved_message">退出后，未保存的修改将丢失。</string>
+
     <!-- AboutPage -->
     <string name="author">作者</string>
     <string name="license">许可证</string>
