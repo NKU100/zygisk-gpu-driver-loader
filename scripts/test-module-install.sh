@@ -47,6 +47,16 @@ sha256sum() {
 
 . "$TMPDIR/customize.sh"
 
+helper="$MODPATH/driver-helper.dex"
+if ! LC_ALL=C grep -aFq 'Lio/github/nku100/gpudriver/DriverHelper;' "$helper"; then
+    printf 'Missing DriverHelper entry point in installed DEX\n' >&2
+    exit 1
+fi
+if LC_ALL=C grep -aFq 'Lkotlin/' "$helper"; then
+    printf 'The standalone Java helper must not bundle the Kotlin runtime\n' >&2
+    exit 1
+fi
+
 for library in $expected_libraries; do
     if [ ! -s "$MODPATH/zygisk/$library" ]; then
         printf 'Missing installed native library: %s\n' "$library" >&2

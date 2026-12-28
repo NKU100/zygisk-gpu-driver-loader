@@ -37,12 +37,12 @@
 | 源码 | `module/src/main/java/io/github/nku100/gpudriver/DriverHelper.java` |
 | 测试 | `module/src/test/java/io/github/nku100/gpudriver/DriverHelperTest.java` |
 | DEX 产物 | `driver-helper.dex` |
-| Gradle 任务 | `ExtractDriverHelperDex` |
+| Gradle 任务 | `buildDriverHelperDex<Variant>` |
 | 协议名 | `DRIVER_IMPORT_V1` 保持不变 |
 | 暂存结果类型 | Java `StagedImport`，Kotlin `DriverStagedImport` |
 | 发布方法 | `publishStaged` |
 
-`ExtractDriverHelperDex` 从 APK 中定位包含 `Lio/github/nku100/gpudriver/DriverHelper;` 的 DEX 分片并复制为 `driver-helper.dex`。安装脚本提取并校验该文件。`list` 和 `stage` 优先通过 `dalvikvm64` 启动模块目录下的 `driver-helper.dex`，找不到时回退到 `/system/bin/app_process`。`download` 固定通过 `/system/bin/app_process` 启动。
+`BuildDriverHelperDex` 从当前构建变体的项目类中选出 `DriverHelper.class` 及其内部类，使用 Android SDK Build Tools 的 D8 单独生成 `driver-helper.dex`。安装脚本提取并校验该文件。`list` 和 `stage` 优先通过 `dalvikvm64` 启动模块目录下的 `driver-helper.dex`，找不到时回退到 `/system/bin/app_process`。`download` 固定通过 `/system/bin/app_process` 启动。
 
 旧的 `DriverPathHelper`、`driver-importer.dex`、`prepare` 和 `prepare-download` 全部移除。WebUI 与 DEX 随同一个模块 ZIP 更新，不提供旧名称兼容层。
 

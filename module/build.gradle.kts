@@ -1,19 +1,13 @@
+import com.android.build.api.artifact.ScopedArtifact
+import com.android.build.api.variant.ScopedArtifacts
 import groovy.json.JsonBuilder
-import com.android.build.api.artifact.SingleArtifact
 import org.apache.commons.codec.binary.Hex
 import org.apache.tools.ant.filters.FixCrLfFilter
 import org.apache.tools.ant.filters.ReplaceTokens
-import org.gradle.api.DefaultTask
-import org.gradle.api.GradleException
-import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.file.RegularFileProperty
-import org.gradle.api.tasks.InputDirectory
-import org.gradle.api.tasks.OutputFile
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
-import org.gradle.api.tasks.TaskAction
+import org.gradle.api.file.ArchiveOperations
+import org.gradle.process.ExecOperations
 import java.security.MessageDigest
-import java.util.zip.ZipFile
+import javax.inject.Inject
 
 plugins {
     alias(libs.plugins.agp.app)
@@ -23,46 +17,35 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-abstract class ExtractDriverHelperDex : DefaultTask() {
-    @get:InputDirectory
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val apkDirectory: DirectoryProperty
-
-    @get:OutputFile
-    abstract val dexFile: RegularFileProperty
+abstract class BuildDriverHelperDex @Inject constructor(
+    private val archives: ArchiveOperations,
+    private val exec: ExecOperations,
+) : DefaultTask() {
+    @get:Classpath abstract val classDirs: ListProperty<Directory>
+    @get:Classpath abstract val classJars: ListProperty<RegularFile>
+    @get:Classpath abstract val bootClasspath: ListProperty<RegularFile>
+    @get:Classpath abstract val d8Jar: RegularFileProperty
+    @get:Input abstract val minApi: Property<Int>
+    @get:OutputFile abstract val dexFile: RegularFileProperty
 
     @TaskAction
-    fun extract() {
-        val apkFiles = apkDirectory.get().asFile.listFiles { file ->
-            file.isFile && file.extension.equals("apk", ignoreCase = true)
-        } ?: throw GradleException("APK output directory is unavailable")
-        if (apkFiles.size != 1) throw GradleException("Expected one APK, found ${apkFiles.size}")
+    fun buildDex() {
+        // APK DEX shards can include the Kotlin runtime even when this helper is pure Java.
+        val helper = "io/github/nku100/gpudriver/DriverHelper"
+        val trees = classDirs.get().map { it.asFileTree } + classJars.get().map { archives.zipTree(it) }
+        val classes = trees.flatMap { tree ->
+            tree.matching { include("$helper.class", "$helper\$*.class") }.files
+        }.sortedBy { it.name }
+        check(classes.any { it.name == "DriverHelper.class" }) { "Missing DriverHelper.class" }
 
-        ZipFile(apkFiles.single()).use { apk ->
-            val dexEntries = apk.entries().asSequence()
-                .filter { it.name.matches(Regex("classes(\\d*)\\.dex")) }
-                .toList()
-            val helperDescriptor = "Lio/github/nku100/gpudriver/DriverHelper;"
-                .toByteArray(Charsets.UTF_8)
-            val dex = dexEntries.singleOrNull { entry ->
-                apk.getInputStream(entry).use { input -> input.readBytes().containsSequence(helperDescriptor) }
-            } ?: throw GradleException("APK must contain exactly one DEX shard with DriverHelper")
-            val output = dexFile.get().asFile
-            output.parentFile.mkdirs()
-            apk.getInputStream(dex).use { input ->
-                output.outputStream().use(input::copyTo)
-            }
-        }
-    }
-
-    private fun ByteArray.containsSequence(sequence: ByteArray): Boolean {
-        if (sequence.isEmpty() || sequence.size > size) return false
-        for (start in 0..(size - sequence.size)) {
-            var offset = 0
-            while (offset < sequence.size && this[start + offset] == sequence[offset]) offset++
-            if (offset == sequence.size) return true
-        }
-        return false
+        exec.javaexec {
+            classpath(d8Jar)
+            mainClass.set("com.android.tools.r8.D8")
+            args("--release", "--min-api", minApi.get(), "--output", temporaryDir)
+            bootClasspath.get().forEach { args("--lib", it.asFile) }
+            args(classes)
+        }.assertNormalExitValue()
+        temporaryDir.resolve("classes.dex").copyTo(dexFile.get().asFile, overwrite = true)
     }
 }
 
@@ -151,19 +134,23 @@ androidComponents.onVariants { variant ->
     }
     val versionCode = commitCount
 
-    val extractDriverHelperDexTask = tasks.register<ExtractDriverHelperDex>(
-        "extractDriverHelperDex$variantCapped"
-    ) {
-        dependsOn("assemble$variantCapped")
-        apkDirectory.set(variant.artifacts.get(SingleArtifact.APK))
+    val sdk = androidComponents.sdkComponents
+    val buildTools = android.buildToolsVersion
+    val driverHelperDex = tasks.register<BuildDriverHelperDex>("buildDriverHelperDex$variantCapped") {
+        bootClasspath.set(sdk.bootClasspath)
+        d8Jar.set(sdk.sdkDirectory.map { it.file("build-tools/$buildTools/lib/d8.jar") })
+        minApi.set(variant.minSdk.apiLevel)
         dexFile.set(layout.buildDirectory.file("intermediates/driver-helper/$variantLowered/driver-helper.dex"))
     }
+    variant.artifacts.forScope(ScopedArtifacts.Scope.PROJECT)
+        .use(driverHelperDex)
+        .toGet(ScopedArtifact.CLASSES, BuildDriverHelperDex::classJars, BuildDriverHelperDex::classDirs)
 
     val prepareModuleFilesTask = tasks.register<Sync>("prepareModuleFiles$variantCapped") {
         group = "module"
-        dependsOn("assemble$variantCapped", ":webui:buildWebUI", extractDriverHelperDexTask)
+        dependsOn("assemble$variantCapped", ":webui:buildWebUI")
         into(moduleDir)
-        from(extractDriverHelperDexTask.flatMap { it.dexFile })
+        from(driverHelperDex.flatMap { it.dexFile })
         // Declare inputs so Gradle invalidates cache when values change
         inputs.property("moduleId", moduleId)
         inputs.property("moduleName", moduleName)
