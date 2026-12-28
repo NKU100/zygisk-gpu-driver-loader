@@ -160,6 +160,37 @@ class ModuleControllerTest {
     }
 
     @Test
+    fun clearingNotesRemovesOnlyProfilesWithoutADriverAndKeepsHookState() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val repository = ConfigRepository(files)
+        val original = ModuleConfig(
+            targetPackages = listOf("app.note"),
+            packageSettings = mapOf(
+                "app.note" to PackageSettings(note = "remove"),
+                "app.bound" to PackageSettings(driverId = "driver-a", note = "remove"),
+                "app.legacy" to PackageSettings(),
+            ),
+        )
+        repository.save(original)
+        val controller = createController(files, repository, scope = this)
+        controller.load()
+        yield()
+
+        controller.savePackageSettings("app.note", PackageSettings())
+        controller.savePackageSettings("app.bound", PackageSettings())
+        yield()
+
+        val expected = original.copy(
+            packageSettings = mapOf(
+                "app.bound" to PackageSettings(driverId = "driver-a"),
+                "app.legacy" to PackageSettings(),
+            ),
+        )
+        assertEquals(expected, controller.state.value.config)
+        assertEquals(expected, repository.load())
+    }
+
+    @Test
     fun targetToggleAndPackageSettingsPersistThroughConfigRepository() = runTest {
         val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
         val configRepository = ConfigRepository(files)

@@ -37,7 +37,8 @@ import io.github.nku100.webui.ui.screen.BottomTab
 import io.github.nku100.webui.ui.screen.apps.AppProfileActions
 import io.github.nku100.webui.ui.screen.apps.AppProfilePage
 import io.github.nku100.webui.ui.screen.apps.AppProfileUiState
-import io.github.nku100.webui.ui.screen.drivers.DriversPage
+import io.github.nku100.webui.ui.screen.drivers.DriverRepositoriesPage
+import io.github.nku100.webui.ui.screen.drivers.DriversActions
 import io.github.nku100.webui.ui.screen.logs.LogsActions
 import io.github.nku100.webui.ui.screen.logs.LogsRoute
 import io.github.nku100.webui.ui.screen.settings.AboutPage
@@ -72,6 +73,31 @@ fun App(viewModel: AppViewModel) {
     val appsSearchPanel = remember { SearchPanelState() }
     val overlayBackState = remember { OverlayBackState() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val driversActions = remember(container.driversController, navigator) {
+        DriversActions(
+            onOpenRepositories = { navigator.push(Route.DriverRepositories) },
+            onOpenZipPicker = { container.driversController.openDriverZipPicker() },
+            onBrowseZipDirectory = { container.driversController.browseDriverZipDirectory(it) },
+            onSelectZip = container.driversController::selectDriverZip,
+            onRetryZipDirectory = { container.driversController.retryDriverZipDirectory() },
+            onCancelZipPicker = container.driversController::closeDriverZipPicker,
+            onImportSelectedZip = { container.driversController.importSelectedDriverZip() },
+            onDelete = { driverId, resetBindings ->
+                container.driversController.deleteDriver(driverId, resetBindings)
+            },
+            onRetryList = { container.driversController.refreshDrivers() },
+            onUpdateSortConfig = container.driversController::updateSortConfig,
+            onAddRepository = container.driversController::addDriverRepository,
+            onAddDefaultRepositories = container.driversController::addDefaultDriverRepositories,
+            onRemoveRepository = container.driversController::removeDriverRepository,
+            onClearSourceError = container.driversController::clearDriverSourceActionError,
+            onToggleRepository = { container.driversController.toggleDriverRepository(it) },
+            onRetryRepository = { container.driversController.retryDriverRepository(it) },
+            onDownloadAsset = container.driversController::downloadDriverAsset,
+            onCancelDownload = container.driversController::cancelDriverDownload,
+            onDismissDownload = container.driversController::dismissDriverDownload,
+        )
+    }
     val logsActions = remember(container.logsController) {
         LogsActions(
             onRefresh = container.logsController::refresh,
@@ -156,8 +182,10 @@ fun App(viewModel: AppViewModel) {
                             AppShell(
                                 moduleState = moduleState,
                                 appsState = appsState,
+                                driversState = driversState,
                                 moduleController = container.moduleController,
                                 appsController = container.appsController,
+                                driversActions = driversActions,
                                 pagerState = pagerState,
                                 mainPagerState = mainPagerState,
                                 appsSearchPanel = appsSearchPanel,
@@ -183,31 +211,11 @@ fun App(viewModel: AppViewModel) {
                             enableBlur = config.enableBlur,
                         )
                     }
-                    entry<Route.Drivers> {
-                        DriversPage(
+                    entry<Route.DriverRepositories> {
+                        DriverRepositoriesPage(
                             state = driversState,
-                            config = config,
-                            packages = appsState.packages,
+                            actions = driversActions,
                             onBack = { navigator.pop() },
-                            onOpenZipPicker = { container.driversController.openDriverZipPicker() },
-                            onBrowseZipDirectory = { container.driversController.browseDriverZipDirectory(it) },
-                            onSelectZip = container.driversController::selectDriverZip,
-                            onRetryZipDirectory = { container.driversController.retryDriverZipDirectory() },
-                            onCancelZipPicker = container.driversController::closeDriverZipPicker,
-                            onImportSelectedZip = { container.driversController.importSelectedDriverZip() },
-                            onDelete = { driverId, resetBindings ->
-                                container.driversController.deleteDriver(driverId, resetBindings)
-                            },
-                            onRetryList = { container.driversController.refreshDrivers() },
-                            onAddRepository = container.driversController::addDriverRepository,
-                            onAddDefaultRepositories = container.driversController::addDefaultDriverRepositories,
-                            onRemoveRepository = container.driversController::removeDriverRepository,
-                            onClearSourceError = container.driversController::clearDriverSourceActionError,
-                            onToggleRepository = { container.driversController.toggleDriverRepository(it) },
-                            onRetryRepository = { container.driversController.retryDriverRepository(it) },
-                            onDownloadAsset = container.driversController::downloadDriverAsset,
-                            onCancelDownload = container.driversController::cancelDriverDownload,
-                            onDismissDownload = container.driversController::dismissDriverDownload,
                             bottomPadding = navigationBarBottomPadding(),
                             enableBlur = config.enableBlur,
                         )

@@ -2,6 +2,7 @@
     <!-- BottomTab -->
     <string name="tab_home">首页</string>
     <string name="tab_apps">应用</string>
+    <string name="tab_drivers">驱动</string>
     <string name="tab_settings">设置</string>
 
     <!-- HomePage -->
@@ -64,7 +65,6 @@
     <string name="bottom_bar_glass_effect_summary">在悬浮底栏上启用液态玻璃效果</string>
     <string name="about">关于</string>
     <string name="drivers_title">GPU 驱动</string>
-    <string name="drivers_settings_summary">导入和管理本地驱动 ZIP</string>
     <string name="about_summary">模块信息与版本</string>
     <string name="update_channel">更新渠道</string>
     <string name="update_channel_summary">选择模块管理器的更新渠道</string>
@@ -72,6 +72,7 @@
     <string name="update_channel_beta">测试版</string>
 
     <!-- DriversPage -->
+    <string name="driver_repositories_title">驱动仓库</string>
     <string name="import_driver_zip">导入驱动 ZIP</string>
     <string name="import_driver_summary">选择本地 AdrenoTools ZIP</string>
     <string name="driver_picker_title">选择驱动 ZIP</string>
@@ -87,7 +88,6 @@
     <string name="driver_picker_selected_accessibility">%1$s，已选择的 ZIP 文件</string>
     <string name="driver_working">处理中…</string>
     <string name="driver_import_success">驱动已就绪：%1$s</string>
-    <string name="installed_drivers">已安装的驱动</string>
     <string name="no_drivers">尚未导入驱动</string>
     <string name="driver_list_error">无法加载驱动列表</string>
     <string name="driver_list_stale">驱动变更已保存，但未能刷新列表。列表可能不是最新的。</string>
@@ -96,23 +96,20 @@
     <string name="driver_unsupported_abi">此驱动不支持 arm64-v8a</string>
     <string name="driver_invalid_zip">驱动 ZIP 或元数据无效</string>
     <string name="driver_bound_cannot_delete">仍有应用选择此驱动，因此未能删除。</string>
-    <string name="driver_bound_will_reset">删除前会将使用此驱动的应用切换为系统驱动。</string>
-    <string name="confirm_delete_driver_with_reset_one">删除 %1$s，并将关联的应用切换为系统驱动？</string>
-    <string name="confirm_delete_driver_with_reset_many">删除 %1$s，并将 %2$d 个关联应用切换为系统驱动？</string>
-    <string name="driver_binding_enabled">模块已启用</string>
-    <string name="driver_binding_disabled">模块未启用</string>
-    <string name="driver_delete_and_reset">切换为系统驱动并删除</string>
     <string name="driver_delete_error_after_reset_one">已将应用切换为系统驱动，但驱动删除未完成。请刷新列表后重试。</string>
     <string name="driver_delete_error_after_reset_many">已将 %1$d 个应用切换为系统驱动，但驱动删除未完成。请刷新列表后重试。</string>
     <string name="driver_not_found">驱动已不存在</string>
     <string name="driver_delete_error">无法删除驱动</string>
-    <string name="driver_library">驱动库</string>
-    <string name="driver_abi">ABI</string>
+    <string name="driver_uninstall">卸载</string>
+    <string name="driver_uninstall_title">驱动</string>
     <string name="driver_imported_at">导入时间</string>
-    <string name="driver_hash">SHA-256</string>
     <string name="driver_unknown">未知</string>
-    <string name="delete_driver">删除驱动</string>
-    <string name="confirm_delete_driver">删除 %1$s？这会移除已导入的驱动文件。</string>
+    <string name="driver_source_online_release">%1$s · %2$s</string>
+    <string name="driver_source_local_zip">本地 ZIP: %1$s</string>
+    <string name="driver_sort_by_imported_at">导入时间</string>
+    <string name="driver_sort_by_name">名称</string>
+    <string name="driver_sort_by_bound_apps">已配置应用数</string>
+    <string name="confirm_delete_driver">确定要卸载驱动 %1$s 吗？</string>
 
     <!-- AboutPage -->
     <string name="author">作者</string>

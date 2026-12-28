@@ -18,7 +18,7 @@
 
 1. 从 [Releases](https://github.com/NKU100/zygisk-gpu-driver-loader/releases) 获取模块 ZIP，在 root 管理器中安装并重启设备。标记为 Pre-release 的版本属于测试构建。
 2. KernelSU 用户从模块页面打开 WebUI。Magisk 用户使用[自行构建的配置 APK](docs/development.md) `io.github.nku100.gpudriver`，并为配置应用授予 root 权限。
-3. 打开“设置 → GPU 驱动”，从在线仓库下载并导入驱动，或导入本地驱动 ZIP。
+3. 打开底部“驱动”页，点击顶栏的驱动仓库入口下载并导入驱动，或点击加号导入本地驱动 ZIP。
 4. 在“应用”页面启用目标应用，选择导入的驱动，并确认模块总开关已开启。
 5. 重启目标应用，结合模块日志与实际渲染结果确认效果。
 

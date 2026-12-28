@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -167,27 +165,6 @@ fun SettingsPage(
                             }
                         )
                     }
-                }
-            }
-
-            // Driver management
-            item {
-                Card(
-                    modifier = Modifier.padding(top = 12.dp).fillMaxWidth(),
-                ) {
-                    ArrowPreference(
-                        title = stringResource(Res.string.drivers_title),
-                        summary = stringResource(Res.string.drivers_settings_summary),
-                        startAction = {
-                            Icon(
-                                Icons.Rounded.Memory,
-                                modifier = Modifier.padding(end = 6.dp),
-                                contentDescription = stringResource(Res.string.drivers_title),
-                                tint = colorScheme.onBackground,
-                            )
-                        },
-                        onClick = actions.onOpenDrivers,
-                    )
                 }
             }
 

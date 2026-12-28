@@ -666,9 +666,11 @@ object DriverRepository {
                     return@mutate DriverDeleteOutcome(DriverDeleteResult.NOT_FOUND)
                 }
                 if (boundPackageNames.isNotEmpty()) {
-                    val newConfig = config.copy(packageSettings = config.packageSettings.mapValues { (_, settings) ->
-                        if (settings.driverId == driverId) settings.copy(driverId = "") else settings
-                    })
+                    val settings = config.packageSettings.toMutableMap()
+                    for (packageName in boundPackageNames) {
+                        settings.putOrRemoveDefault(packageName, settings.getValue(packageName).copy(driverId = ""))
+                    }
+                    val newConfig = config.copy(packageSettings = settings)
                     ConfigRepository.saveWithinMutation(newConfig, execute)
                     updatedConfig = newConfig
                     resetPackageNames = boundPackageNames

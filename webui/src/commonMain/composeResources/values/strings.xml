@@ -2,6 +2,7 @@
     <!-- BottomTab -->
     <string name="tab_home">Home</string>
     <string name="tab_apps">Apps</string>
+    <string name="tab_drivers">Drivers</string>
     <string name="tab_settings">Settings</string>
 
     <!-- HomePage -->
@@ -64,7 +65,6 @@
     <string name="bottom_bar_glass_effect_summary">Enable glass blur on floating bottom bar</string>
     <string name="about">About</string>
     <string name="drivers_title">GPU Drivers</string>
-    <string name="drivers_settings_summary">Import and manage local driver ZIPs</string>
     <string name="about_summary">Module info and version</string>
     <string name="update_channel">Update Channel</string>
     <string name="update_channel_summary">Choose the update channel for module manager</string>
@@ -72,6 +72,7 @@
     <string name="update_channel_beta">Beta</string>
 
     <!-- DriversPage -->
+    <string name="driver_repositories_title">Driver repositories</string>
     <string name="import_driver_zip">Import driver ZIP</string>
     <string name="import_driver_summary">Select a local AdrenoTools ZIP</string>
     <string name="driver_picker_title">Choose a driver ZIP</string>
@@ -87,7 +88,6 @@
     <string name="driver_picker_selected_accessibility">%1$s, selected ZIP file</string>
     <string name="driver_working">Working…</string>
     <string name="driver_import_success">Driver ready: %1$s</string>
-    <string name="installed_drivers">Installed drivers</string>
     <string name="no_drivers">No drivers imported yet</string>
     <string name="driver_list_error">Could not load drivers</string>
     <string name="driver_list_stale">Driver changes were saved, but the list could not be refreshed. It may be out of date.</string>
@@ -96,23 +96,20 @@
     <string name="driver_unsupported_abi">This driver does not support arm64-v8a</string>
     <string name="driver_invalid_zip">Invalid driver ZIP or metadata</string>
     <string name="driver_bound_cannot_delete">Driver is still selected by an app and was not deleted.</string>
-    <string name="driver_bound_will_reset">Assigned apps will be switched to the system driver before deletion.</string>
-    <string name="confirm_delete_driver_with_reset_one">Delete %1$s and switch the assigned app to the system driver?</string>
-    <string name="confirm_delete_driver_with_reset_many">Delete %1$s and switch %2$d assigned apps to the system driver?</string>
-    <string name="driver_binding_enabled">Module enabled</string>
-    <string name="driver_binding_disabled">Module not enabled</string>
-    <string name="driver_delete_and_reset">Switch to system driver &amp; delete</string>
     <string name="driver_delete_error_after_reset_one">The app was switched to the system driver, but driver deletion did not complete. Refresh the list and try again.</string>
     <string name="driver_delete_error_after_reset_many">%1$d apps were switched to the system driver, but driver deletion did not complete. Refresh the list and try again.</string>
     <string name="driver_not_found">Driver no longer exists</string>
     <string name="driver_delete_error">Could not delete driver</string>
-    <string name="driver_library">Library</string>
-    <string name="driver_abi">ABI</string>
+    <string name="driver_uninstall">Uninstall</string>
+    <string name="driver_uninstall_title">Driver</string>
     <string name="driver_imported_at">Imported</string>
-    <string name="driver_hash">SHA-256</string>
     <string name="driver_unknown">Unknown</string>
-    <string name="delete_driver">Delete driver</string>
-    <string name="confirm_delete_driver">Delete %1$s? This removes its imported files.</string>
+    <string name="driver_source_online_release">%1$s · %2$s</string>
+    <string name="driver_source_local_zip">Local ZIP: %1$s</string>
+    <string name="driver_sort_by_imported_at">Import time</string>
+    <string name="driver_sort_by_name">Name</string>
+    <string name="driver_sort_by_bound_apps">Configured apps</string>
+    <string name="confirm_delete_driver">Are you sure you want to uninstall driver %1$s?</string>
 
     <!-- AboutPage -->
     <string name="author">Author</string>

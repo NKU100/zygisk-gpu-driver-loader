@@ -7,7 +7,6 @@ import io.github.nku100.webui.data.DriverPathEntry
 import io.github.nku100.webui.data.DriverPathError
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.PackageSettings
-import io.github.nku100.webui.platform.PackageInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -45,7 +44,21 @@ class DriversUiStateTest {
     }
 
     @Test
-    fun boundDriverCannotBeDeletedFromManagementScreen() {
+    fun systemDriverRemovesOnlyTheSelectedEmptyProfileAndKeepsHookEnabled() {
+        val config = ModuleConfig(
+            targetPackages = listOf("app.one"),
+            packageSettings = mapOf(
+                "app.one" to PackageSettings(driverId = installed.driverId),
+                "app.legacy" to PackageSettings(),
+            ),
+        )
+        val expected = config.copy(packageSettings = mapOf("app.legacy" to PackageSettings()))
+        assertEquals(expected, config.withPackageDriver("app.one", "", listOf(installed)))
+        assertEquals(expected, expected.withPackageDriver("app.one", "", listOf(installed)))
+    }
+
+    @Test
+    fun bindingCheckMatchesOnlyTheSelectedDriver() {
         val config = ModuleConfig(packageSettings = mapOf("app.one" to PackageSettings(driverId = "driver-a")))
 
         assertTrue(DriversUiState(drivers = listOf(installed)).isBound("driver-a", config))
@@ -53,25 +66,72 @@ class DriversUiStateTest {
     }
 
     @Test
-    fun driverBindingsIncludeInactiveAndUninstalledPackages() {
+    fun driverAppCountsSeparateEnabledFromConfiguredWithoutCountingSystemDrivers() {
         val config = ModuleConfig(
-            targetPackages = listOf("app.active"),
+            enabled = false,
+            targetPackages = listOf("app.active", "app.active", "app.system"),
             packageSettings = mapOf(
-                "app.inactive" to PackageSettings(driverId = "driver-a"),
                 "app.active" to PackageSettings(driverId = "driver-a"),
-                "app.removed" to PackageSettings(driverId = "driver-a"),
+                "app.inactive" to PackageSettings(driverId = "driver-a"),
                 "app.other" to PackageSettings(driverId = "driver-b"),
+                "app.system" to PackageSettings(note = "keep"),
             ),
         )
 
-        val bindings = config.driverBindings(
-            "driver-a",
-            listOf(PackageInfo("app.active", "Active app"), PackageInfo("app.inactive", "Inactive app")),
+        assertEquals(
+            mapOf(
+                "driver-a" to DriverAppCounts(enabled = 1, configured = 1),
+                "driver-b" to DriverAppCounts(enabled = 0, configured = 1),
+            ),
+            config.driverAppCounts(setOf("app.active", "app.inactive", "app.other", "app.system")),
+        )
+    }
+
+    @Test
+    fun enablingAnAppMovesItsCountWithoutChangingTheBoundDriver() {
+        val config = ModuleConfig(
+            packageSettings = mapOf("app.one" to PackageSettings(driverId = "driver-a")),
+        )
+        val enabled = config.copy(targetPackages = listOf("app.one"))
+
+        val installedPackages = setOf("app.one")
+        assertEquals(DriverAppCounts(enabled = 0, configured = 1), config.driverAppCounts(installedPackages)["driver-a"])
+        assertEquals(DriverAppCounts(enabled = 1, configured = 0), enabled.driverAppCounts(installedPackages)["driver-a"])
+    }
+
+    @Test
+    fun driverCountsFollowTheInstalledPackagesWithoutChangingSavedBindings() {
+        val config = ModuleConfig(
+            enabled = false,
+            targetPackages = listOf("app.active", "app.removed"),
+            packageSettings = mapOf(
+                "app.active" to PackageSettings(driverId = "driver-a"),
+                "app.removed" to PackageSettings(driverId = "driver-a"),
+                "app.configured" to PackageSettings(driverId = "driver-a"),
+                "app.missing" to PackageSettings(driverId = "driver-b", note = "keep"),
+            ),
+        )
+        val installed = setOf("app.active", "app.configured")
+        val reinstalled = installed + setOf("app.removed", "app.missing")
+
+        assertTrue(config.driverAppCounts(emptySet()).isEmpty())
+        assertEquals(mapOf("driver-a" to DriverAppCounts(enabled = 1, configured = 1)), config.driverAppCounts(installed))
+        assertEquals(
+            mapOf("driver-a" to DriverAppCounts(enabled = 2, configured = 1), "driver-b" to DriverAppCounts(configured = 1)),
+            config.driverAppCounts(reinstalled),
+        )
+        assertTrue(DriversUiState().isBound("driver-b", config))
+    }
+
+    @Test
+    fun uninstallDetectsBindingsEvenWithAllSwitchesOffAndNoInstalledApps() {
+        val config = ModuleConfig(
+            enabled = false,
+            targetPackages = emptyList(),
+            packageSettings = mapOf("app.removed" to PackageSettings(driverId = installed.driverId)),
         )
 
-        assertEquals(listOf("Active app", "app.removed", "Inactive app"), bindings.map { it.label })
-        assertEquals(listOf(true, false, false), bindings.map { it.isModuleEnabled })
-        assertEquals(emptyList(), config.driverBindings("driver-c", emptyList()))
+        assertTrue(DriversUiState(drivers = listOf(installed)).isBound(installed.driverId, config))
     }
 
     @Test

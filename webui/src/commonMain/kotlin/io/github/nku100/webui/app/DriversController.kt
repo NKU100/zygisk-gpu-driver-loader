@@ -19,6 +19,7 @@ import io.github.nku100.webui.platform.awaitNextFrame
 import io.github.nku100.webui.ui.screen.drivers.DriverDownloadUiState
 import io.github.nku100.webui.ui.screen.drivers.DriverListStatus
 import io.github.nku100.webui.ui.screen.drivers.DriverRepositoryReleases
+import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
 import io.github.nku100.webui.ui.screen.drivers.DriverZipPickerState
 import io.github.nku100.webui.ui.screen.drivers.DriversUiState
@@ -63,6 +64,10 @@ class DriversController(
 
     fun updateFromConfig(config: ModuleConfig) {
         syncRepositories(DriverSources.effective(config.driverRepositories))
+    }
+
+    fun updateSortConfig(sortConfig: DriverSortConfig) {
+        _state.update { if (it.sortConfig == sortConfig) it else it.copy(sortConfig = sortConfig) }
     }
 
     fun setPackageDriver(packageName: String, driverId: String) {

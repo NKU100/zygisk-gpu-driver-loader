@@ -12,11 +12,44 @@ import io.github.nku100.webui.data.DriverSources
 import io.github.nku100.webui.data.DriverPathError
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.PackageSettings
-import io.github.nku100.webui.platform.PackageInfo
+import io.github.nku100.webui.data.withPackageSettings
 
 enum class DriverListStatus { LOADING, FRESH, UNAVAILABLE, STALE }
 
 enum class DriverSourceActionError { INVALID_REPOSITORY, REPOSITORY_EXISTS, SAVE_FAILED }
+
+enum class DriverSortType { IMPORTED_AT, NAME, BOUND_APPS }
+
+@Immutable
+data class DriverSortConfig(
+    val sortType: DriverSortType = DriverSortType.IMPORTED_AT,
+    val reversed: Boolean = false,
+) {
+    fun withType(type: DriverSortType): DriverSortConfig = copy(sortType = type)
+    fun toggleReversed(): DriverSortConfig = copy(reversed = !reversed)
+}
+
+data class DriversActions(
+    val onOpenRepositories: () -> Unit = {},
+    val onOpenZipPicker: () -> Unit = {},
+    val onBrowseZipDirectory: (String) -> Unit = {},
+    val onSelectZip: (DriverPathEntry) -> Unit = {},
+    val onRetryZipDirectory: () -> Unit = {},
+    val onCancelZipPicker: () -> Unit = {},
+    val onImportSelectedZip: () -> Unit = {},
+    val onDelete: (String, Boolean) -> Unit = { _, _ -> },
+    val onRetryList: () -> Unit = {},
+    val onUpdateSortConfig: (DriverSortConfig) -> Unit = {},
+    val onAddRepository: suspend (String) -> Boolean = { false },
+    val onAddDefaultRepositories: suspend () -> Boolean = { false },
+    val onRemoveRepository: suspend (String) -> Boolean = { false },
+    val onClearSourceError: () -> Unit = {},
+    val onToggleRepository: (String) -> Unit = {},
+    val onRetryRepository: (String) -> Unit = {},
+    val onDownloadAsset: (DriverReleaseAsset) -> Unit = {},
+    val onCancelDownload: () -> Unit = {},
+    val onDismissDownload: () -> Unit = {},
+)
 
 @Immutable
 data class DriverRepositoryReleases(
@@ -33,13 +66,6 @@ data class DriverDownloadUiState(
     val totalBytes: Long = asset.sizeBytes,
     val isImporting: Boolean = false,
     val error: DriverArchiveError? = null,
-)
-
-@Immutable
-data class DriverAppBinding(
-    val packageName: String,
-    val label: String,
-    val isModuleEnabled: Boolean,
 )
 
 @Immutable
@@ -129,6 +155,7 @@ data class DriverZipPickerState(
 @Immutable
 data class DriversUiState(
     val drivers: List<DriverInfo> = emptyList(),
+    val sortConfig: DriverSortConfig = DriverSortConfig(),
     val isBusy: Boolean = false,
     val listStatus: DriverListStatus = DriverListStatus.LOADING,
     val importError: DriverArchiveError? = null,
@@ -173,6 +200,48 @@ data class DriversUiState(
     )
 }
 
+internal data class DriverAppCounts(val enabled: Int = 0, val configured: Int = 0) {
+    val total: Int get() = enabled + configured
+}
+
+internal fun ModuleConfig.driverAppCounts(
+    installedPackageNames: Set<String>,
+): Map<String, DriverAppCounts> = buildMap {
+    if (installedPackageNames.isEmpty()) return@buildMap
+    val targets = targetPackages.toSet()
+    for ((packageName, settings) in packageSettings) {
+        val id = settings.driverId
+        if (id.isEmpty() || packageName !in installedPackageNames) continue
+        val counts = get(id) ?: DriverAppCounts()
+        this[id] = if (packageName in targets) {
+            counts.copy(enabled = counts.enabled + 1)
+        } else {
+            counts.copy(configured = counts.configured + 1)
+        }
+    }
+}
+
+internal fun sortDrivers(
+    drivers: List<DriverInfo>,
+    bindingCounts: Map<String, DriverAppCounts>,
+    sortConfig: DriverSortConfig = DriverSortConfig(),
+): List<DriverInfo> {
+    val comparator = when (sortConfig.sortType) {
+        DriverSortType.IMPORTED_AT -> compareByDescending<DriverInfo> { it.importedAtEpochMillis }
+            .thenBy { it.name.lowercase() }
+            .thenBy { it.driverId }
+        DriverSortType.NAME -> compareBy<DriverInfo> { it.name.lowercase() }
+            .thenBy { it.libraryName.lowercase() }
+            .thenBy { it.driverId }
+        DriverSortType.BOUND_APPS -> compareByDescending<DriverInfo> { bindingCounts[it.driverId]?.total ?: 0 }
+            .thenByDescending { it.importedAtEpochMillis }
+            .thenBy { it.name.lowercase() }
+            .thenBy { it.driverId }
+    }
+    val ordered = if (sortConfig.reversed) comparator.reversed() else comparator
+    return drivers.sortedWith(ordered)
+}
+
 fun ModuleConfig.withPackageDriver(
     packageName: String,
     driverId: String,
@@ -180,21 +249,5 @@ fun ModuleConfig.withPackageDriver(
 ): ModuleConfig? {
     if (driverId.isNotEmpty() && installedDrivers.none { it.driverId == driverId }) return null
     val settings = packageSettings[packageName] ?: PackageSettings()
-    return copy(packageSettings = packageSettings + (packageName to settings.copy(driverId = driverId)))
-}
-
-fun ModuleConfig.driverBindings(driverId: String, packages: List<PackageInfo>): List<DriverAppBinding> {
-    val installedPackages = packages.associateBy { it.packageName }
-    return packageSettings.asSequence()
-        .filter { (_, settings) -> settings.driverId == driverId }
-        .map { (packageName, _) ->
-            val packageInfo = installedPackages[packageName]
-            DriverAppBinding(
-                packageName = packageName,
-                label = packageInfo?.label?.ifBlank { packageName } ?: packageName,
-                isModuleEnabled = enabled && packageName in targetPackages,
-            )
-        }
-        .sortedWith(compareBy<DriverAppBinding> { it.label.lowercase() }.thenBy { it.packageName })
-        .toList()
+    return withPackageSettings(packageName, settings.copy(driverId = driverId))
 }

@@ -6,6 +6,7 @@ import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.ModuleMetadata
 import io.github.nku100.webui.data.ModuleRepository
 import io.github.nku100.webui.data.PackageSettings
+import io.github.nku100.webui.data.withPackageSettings
 import io.github.nku100.webui.data.withTargetPackageEnabled
 import io.github.nku100.webui.platform.RootEnvironment
 import io.github.nku100.webui.ui.screen.settings.UpdateChannel
@@ -136,10 +137,7 @@ class ModuleController(
     fun savePackageSettings(packageName: String, settings: PackageSettings) =
         persistConfig { config ->
             val currentDriverId = config.packageSettings[packageName]?.driverId.orEmpty()
-            config.copy(
-                packageSettings = config.packageSettings +
-                    (packageName to settings.copy(driverId = currentDriverId)),
-            )
+            config.withPackageSettings(packageName, settings.copy(driverId = currentDriverId))
         }
 
     internal fun updateConfig(transform: (ModuleConfig) -> ModuleConfig) =

@@ -11,6 +11,8 @@ import io.github.nku100.webui.data.ModuleRepository
 import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.platform.RootEnvironment
 import io.github.nku100.webui.ui.screen.drivers.DriverListStatus
+import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
+import io.github.nku100.webui.ui.screen.drivers.DriverSortType
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
@@ -71,6 +73,30 @@ class DriversControllerTest {
         assertEquals(DriverListStatus.FRESH, controller.state.value.listStatus)
         assertEquals(listOf(installed), controller.state.value.drivers)
         assertEquals(listOf("example/drivers"), controller.state.value.repositories)
+    }
+
+    @Test
+    fun sortConfigRemainsInSessionAcrossListRefresh() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val configRepository = ConfigRepository(files)
+        val moduleController = createModuleController(files, configRepository, CoroutineScope(coroutineContext))
+        moduleController.load()
+        yield()
+        val controller = DriversController(
+            moduleController = moduleController,
+            scope = CoroutineScope(coroutineContext),
+            listInstalled = { listOf(installed) },
+        )
+
+        controller.load()
+        yield()
+        val expected = DriverSortConfig(DriverSortType.NAME, reversed = true)
+        controller.updateSortConfig(expected)
+        controller.load()
+        yield()
+
+        assertEquals(expected, controller.state.value.sortConfig)
+        assertEquals(listOf(installed), controller.state.value.drivers)
     }
 
     @Test

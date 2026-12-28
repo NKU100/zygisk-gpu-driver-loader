@@ -331,10 +331,12 @@ class DriverRepositoryMutationTest {
         val imported = assertIs<DriverImportResult.Accepted>(completed { publish(shell, 'a', 1L) })
         val original = ModuleConfig(
             enabled = false,
-            targetPackages = listOf("example.active"),
+            targetPackages = listOf("example.active", "example.driverOnly"),
             packageSettings = mapOf(
                 "example.active" to PackageSettings(driverId = imported.driver.driverId, note = "active"),
                 "example.inactive" to PackageSettings(driverId = imported.driver.driverId, note = "inactive"),
+                "example.driverOnly" to PackageSettings(driverId = imported.driver.driverId),
+                "example.legacy" to PackageSettings(),
                 "example.other" to PackageSettings(driverId = "other-driver", note = "untouched"),
             ),
         )
@@ -344,11 +346,16 @@ class DriverRepositoryMutationTest {
             DriverRepository.deleteStoredAndResetBindings(imported.driver.driverId, shell::exec)
         }
 
-        val expected = original.copy(packageSettings = original.packageSettings.mapValues { (_, settings) ->
-            if (settings.driverId == imported.driver.driverId) settings.copy(driverId = "") else settings
-        })
+        val expected = original.copy(
+            packageSettings = mapOf(
+                "example.active" to PackageSettings(note = "active"),
+                "example.inactive" to PackageSettings(note = "inactive"),
+                "example.legacy" to PackageSettings(),
+                "example.other" to PackageSettings(driverId = "other-driver", note = "untouched"),
+            ),
+        )
         assertEquals(DriverDeleteResult.DELETED, outcome.result)
-        assertEquals(setOf("example.active", "example.inactive"), outcome.resetPackageNames.toSet())
+        assertEquals(setOf("example.active", "example.inactive", "example.driverOnly"), outcome.resetPackageNames.toSet())
         assertEquals(expected, outcome.updatedConfig)
         assertEquals(expected, Json.decodeFromString<ModuleConfig>(shell.text(ModuleInfo.CONFIG_PATH)))
         assertTrue(shell.index().isEmpty())
