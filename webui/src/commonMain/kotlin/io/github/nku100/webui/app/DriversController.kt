@@ -18,7 +18,6 @@ import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.platform.awaitNextFrame
 import io.github.nku100.webui.ui.screen.drivers.DriverAppsDraft
 import io.github.nku100.webui.ui.screen.drivers.DriverDownloadUiState
-import io.github.nku100.webui.ui.screen.drivers.DriverListStatus
 import io.github.nku100.webui.ui.screen.drivers.DriverRepositoryReleases
 import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
@@ -362,16 +361,7 @@ class DriversController(
                     }
                 ) {
                     is DriverImportResult.Accepted -> {
-                        _state.update { state ->
-                            state.copy(
-                                download = null,
-                                importedDriver = result.driver,
-                                drivers = state.drivers.filterNot {
-                                    it.driverId == result.driver.driverId
-                                } + result.driver,
-                                listStatus = DriverListStatus.STALE,
-                            )
-                        }
+                        _state.update { it.afterSuccessfulImport(result.driver).copy(download = null) }
                         refreshDriverList()
                     }
                     is DriverImportResult.Rejected -> _state.update { state ->

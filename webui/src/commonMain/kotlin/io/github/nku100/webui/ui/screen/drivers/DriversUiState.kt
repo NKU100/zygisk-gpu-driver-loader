@@ -14,7 +14,7 @@ import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.data.withPackageSettings
 
-enum class DriverListStatus { LOADING, FRESH, UNAVAILABLE, STALE }
+enum class DriverListStatus { LOADING, REFRESHING, FRESH, UNAVAILABLE, STALE }
 
 enum class DriverSourceActionError { INVALID_REPOSITORY, REPOSITORY_EXISTS, SAVE_FAILED }
 
@@ -188,14 +188,14 @@ data class DriversUiState(
 
     fun afterSuccessfulImport(driver: DriverInfo): DriversUiState = copy(
         drivers = drivers.filterNot { it.driverId == driver.driverId } + driver,
-        listStatus = DriverListStatus.STALE,
+        listStatus = DriverListStatus.REFRESHING,
         importError = null,
         importedDriver = driver,
     )
 
     fun afterSuccessfulDelete(driverId: String): DriversUiState = copy(
         drivers = drivers.filterNot { it.driverId == driverId },
-        listStatus = DriverListStatus.STALE,
+        listStatus = DriverListStatus.REFRESHING,
         deleteError = null,
         deleteResetCount = 0,
     )

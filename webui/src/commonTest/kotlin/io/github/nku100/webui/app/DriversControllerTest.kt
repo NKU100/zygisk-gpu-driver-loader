@@ -4,7 +4,9 @@ import io.github.nku100.webui.ModuleInfo
 import io.github.nku100.webui.data.ConfigRepository
 import io.github.nku100.webui.data.DriverDeleteOutcome
 import io.github.nku100.webui.data.DriverDeleteResult
+import io.github.nku100.webui.data.DriverImportResult
 import io.github.nku100.webui.data.DriverInfo
+import io.github.nku100.webui.data.DriverReleaseAsset
 import io.github.nku100.webui.data.FileStore
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.ModuleRepository
@@ -16,6 +18,7 @@ import io.github.nku100.webui.ui.screen.drivers.DriverListStatus
 import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
 import io.github.nku100.webui.ui.screen.drivers.DriverSortType
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
@@ -76,6 +79,44 @@ class DriversControllerTest {
         assertEquals(DriverListStatus.FRESH, controller.state.value.listStatus)
         assertEquals(listOf(installed), controller.state.value.drivers)
         assertEquals(listOf("example/drivers"), controller.state.value.repositories)
+    }
+
+    @Test
+    fun downloadOffersRetryOnlyAfterTheFollowUpReadFails() = runTest {
+        val files = FakeFileStore()
+        var read = CompletableDeferred<List<DriverInfo>>()
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            listInstalled = { read.await() },
+            downloadAndImport = { _, _, onImporting ->
+                onImporting()
+                DriverImportResult.Accepted(installed)
+            },
+        )
+        val asset = DriverReleaseAsset("example/drivers", "driver.zip", "https://example.org/driver.zip", 1024L, 1)
+
+        controller.downloadDriverAsset(asset)
+        yield()
+        val pending = controller.state.value
+        assertTrue(pending.isBusy)
+        assertNull(pending.download)
+        assertEquals(installed, pending.importedDriver)
+        assertEquals(listOf(installed), pending.drivers)
+        assertFalse(pending.canRetryList)
+
+        read.completeExceptionally(IllegalStateException("list read failed"))
+        yield()
+        val failed = controller.state.value
+        assertFalse(failed.isBusy)
+        assertTrue(failed.canRetryList)
+        assertEquals(DriverListStatus.STALE, failed.listStatus)
+        assertEquals(listOf(installed), failed.drivers)
+
+        read = CompletableDeferred(listOf(installed))
+        controller.refreshDrivers().join()
+        assertFalse(controller.state.value.canRetryList)
+        assertEquals(DriverListStatus.FRESH, controller.state.value.listStatus)
     }
 
     @Test

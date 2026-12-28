@@ -178,6 +178,29 @@ class DriversUiStateTest {
     }
 
     @Test
+    fun importShowsTheDriverWithoutOfferingRetryWhileRefreshing() {
+        val state = DriversUiState(listStatus = DriverListStatus.FRESH, isBusy = true)
+
+        val pending = state.afterSuccessfulImport(installed)
+
+        assertEquals(listOf(installed), pending.drivers)
+        assertEquals(installed, pending.importedDriver)
+        assertFalse(pending.canRetryList)
+    }
+
+    @Test
+    fun deletingLastDriverWaitsForVerificationBeforeShowingEmptyState() {
+        val state = DriversUiState(drivers = listOf(installed), listStatus = DriverListStatus.FRESH, isBusy = true)
+
+        val pending = state.afterSuccessfulDelete(installed.driverId)
+
+        assertTrue(pending.drivers.isEmpty())
+        assertFalse(pending.canRetryList)
+        assertFalse(pending.showEmptyState)
+        assertTrue(pending.withVerifiedList(emptyList()).showEmptyState)
+    }
+
+    @Test
     fun successfulImportRemainsVisibleWhenFollowUpListReadFails() {
         val imported = DriverInfo("driver-b", "Driver B", "libb.so", "arm64-v8a", 1234, "abcdef")
         val state = DriversUiState(drivers = listOf(installed), listStatus = DriverListStatus.FRESH)
