@@ -1,5 +1,43 @@
 package io.github.nku100.webui.data
 
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class DriverImportSourceKind {
+    UNKNOWN,
+    LOCAL_ZIP,
+    ONLINE_RELEASE,
+}
+
+@Serializable
+data class DriverImportSource(
+    val kind: DriverImportSourceKind = DriverImportSourceKind.UNKNOWN,
+    val repository: String = "",
+    val releaseTag: String = "",
+    val fileName: String = "",
+)
+
+fun DriverImportSource.sanitized(): DriverImportSource = when (kind) {
+    DriverImportSourceKind.UNKNOWN -> DriverImportSource()
+    DriverImportSourceKind.LOCAL_ZIP -> {
+        val safeName = fileName.substringAfterLast('/').dropLastWhile { it.isWhitespace() }.trim()
+            .filterNot { it == '\u0000' || it.isISOControl() }
+            .take(256)
+        if (safeName.isEmpty()) DriverImportSource() else copy(fileName = safeName)
+    }
+    DriverImportSourceKind.ONLINE_RELEASE -> {
+        val normalizedRepository = DriverSources.normalize(repository)
+        if (normalizedRepository == null) {
+            DriverImportSource()
+        } else {
+            val safeTag = releaseTag.trim()
+                .filterNot { it == '\u0000' || it.isISOControl() }
+                .take(256)
+            copy(repository = normalizedRepository, releaseTag = safeTag, fileName = "")
+        }
+    }
+}
+
 /** Metadata for an imported GPU driver. */
 data class DriverInfo(
     val driverId: String,
@@ -8,6 +46,7 @@ data class DriverInfo(
     val abi: String,
     val importedAtEpochMillis: Long = 0,
     val archiveSha256: String = "",
+    val source: DriverImportSource = DriverImportSource(),
 )
 
 /** ZIP entry information needed to validate an archive without extracting it. */

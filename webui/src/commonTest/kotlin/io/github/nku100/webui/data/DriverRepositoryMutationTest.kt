@@ -152,6 +152,71 @@ class DriverRepositoryMutationTest {
     }
 
     @Test
+    fun importStoresSourceAndDuplicateBackfillsOnlyMissingSource() {
+        val shell = InMemoryRootShell()
+        val local = DriverImportSource(
+            kind = DriverImportSourceKind.LOCAL_ZIP,
+            fileName = "Turnip.zip",
+        )
+        val first = assertIs<DriverImportResult.Accepted>(
+            completed { publish(shell, 'a', 1234L, source = local) },
+        ).driver
+
+        assertEquals(local, first.source)
+        assertEquals(local, shell.index().single().source)
+
+        val online = DriverImportSource(
+            kind = DriverImportSourceKind.ONLINE_RELEASE,
+            repository = "owner/drivers",
+            releaseTag = "v2",
+        )
+        val duplicate = assertIs<DriverImportResult.Accepted>(
+            completed { publish(shell, 'a', 9999L, source = online) },
+        ).driver
+
+        assertEquals(first, duplicate)
+        assertEquals(1234L, shell.index().single().importedAtEpochMillis)
+        assertEquals(local, shell.index().single().source)
+    }
+
+    @Test
+    fun duplicateImportBackfillsUnknownSourceWithoutChangingImportTime() {
+        val shell = InMemoryRootShell()
+        val first = assertIs<DriverImportResult.Accepted>(
+            completed { publish(shell, 'a', 1234L) },
+        ).driver
+        assertEquals(DriverImportSourceKind.UNKNOWN, first.source.kind)
+
+        val source = DriverImportSource(
+            kind = DriverImportSourceKind.ONLINE_RELEASE,
+            repository = "owner/drivers",
+            releaseTag = "v1",
+        )
+        val duplicate = assertIs<DriverImportResult.Accepted>(
+            completed { publish(shell, 'a', 9999L, source = source) },
+        ).driver
+
+        assertEquals(1234L, duplicate.importedAtEpochMillis)
+        assertEquals(source, duplicate.source)
+        assertEquals(1234L, shell.index().single().importedAtEpochMillis)
+        assertEquals(source, shell.index().single().source)
+    }
+
+    @Test
+    fun legacyIndexWithoutSourceDecodesAsUnknown() {
+        val shell = InMemoryRootShell()
+        val first = assertIs<DriverImportResult.Accepted>(
+            completed { publish(shell, 'a', 1L) },
+        ).driver
+        val oldJson = """[{"driverId":"${first.driverId}","name":"Driver a","libraryName":"liba.so","abi":"arm64-v8a","importedAtEpochMillis":1,"archiveSha256":"${"a".repeat(64)}"}]"""
+        shell.files["${shell.root}/index.json"] = oldJson.encodeToByteArray()
+
+        val stored = completed { DriverRepository.listStored(shell::exec) }.single()
+
+        assertEquals(DriverImportSourceKind.UNKNOWN, stored.source.kind)
+    }
+
+    @Test
     fun stagedFileHashMismatchIsRejected() {
         val shell = InMemoryRootShell()
         val staged = staged(shell, 'a', libraryBytes = arm64ElfHeader(), corruptLibraryHash = true)
@@ -381,11 +446,12 @@ class DriverRepositoryMutationTest {
         libraryBytes: ByteArray = arm64ElfHeader(),
         includeAbi: Boolean = true,
         extraLibraries: Map<String, ByteArray> = emptyMap(),
+        source: DriverImportSource = DriverImportSource(),
         pause: suspend () -> Unit = {},
     ): DriverImportResult {
         val staged = staged(shell, suffix, libraryBytes, includeAbi, extraLibraries)
         pause()
-        return DriverRepository.publishStaged(staged, importedAt, shell::exec)
+        return DriverRepository.publishStaged(staged, importedAt, shell::exec, source)
     }
 
     private fun staged(

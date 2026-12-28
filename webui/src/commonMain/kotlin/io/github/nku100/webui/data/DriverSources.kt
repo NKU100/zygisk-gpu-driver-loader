@@ -16,6 +16,7 @@ data class DriverReleaseAsset(
     val sizeBytes: Long,
     val downloadCount: Int,
     val sha256: String? = null,
+    val releaseTag: String = "",
 )
 
 @Immutable
@@ -130,6 +131,7 @@ object DriverSources {
                         sizeBytes = size,
                         downloadCount = asset["download_count"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0,
                         sha256 = digest,
+                        releaseTag = tag,
                     )
                 }
                 if (assets.isEmpty()) return@mapNotNull null

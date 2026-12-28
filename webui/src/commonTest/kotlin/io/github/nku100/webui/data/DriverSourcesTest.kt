@@ -62,6 +62,7 @@ class DriverSourcesTest {
         assertEquals(1, releases.size)
         assertEquals("v1", releases.single().tag)
         assertEquals(listOf("Turnip.zip"), releases.single().assets.map { it.name })
+        assertEquals("v1", releases.single().assets.single().releaseTag)
     }
 
     @Test

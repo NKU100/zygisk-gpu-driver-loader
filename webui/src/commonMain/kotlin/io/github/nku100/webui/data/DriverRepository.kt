@@ -22,8 +22,17 @@ data class DriverRecord(
     val abi: String,
     val importedAtEpochMillis: Long,
     val archiveSha256: String,
+    val source: DriverImportSource = DriverImportSource(),
 ) {
-    fun info() = DriverInfo(driverId, name, libraryName, abi, importedAtEpochMillis, archiveSha256)
+    fun info() = DriverInfo(
+        driverId = driverId,
+        name = name,
+        libraryName = libraryName,
+        abi = abi,
+        importedAtEpochMillis = importedAtEpochMillis,
+        archiveSha256 = archiveSha256,
+        source = source.sanitized(),
+    )
 }
 
 enum class DriverDeleteResult { DELETED, BOUND, NOT_FOUND, INVALID_ID, IO_ERROR }
@@ -74,7 +83,17 @@ object DriverRepository {
         path: String,
         importedAtEpochMillis: Long,
         execute: RootCommand,
-    ): DriverImportResult = importDriverArchive(path, importedAtEpochMillis, execute, null, null)
+    ): DriverImportResult = importDriverArchive(
+        path = path,
+        importedAtEpochMillis = importedAtEpochMillis,
+        execute = execute,
+        downloadNonce = null,
+        expectedSha256 = null,
+        source = DriverImportSource(
+            kind = DriverImportSourceKind.LOCAL_ZIP,
+            fileName = path.substringAfterLast('/'),
+        ),
+    )
 
     suspend fun downloadAndImportDriver(
         asset: DriverReleaseAsset,
@@ -123,6 +142,11 @@ object DriverRepository {
                             PlatformBridge::execDriverImport,
                             operationNonce,
                             asset.sha256,
+                            DriverImportSource(
+                                kind = DriverImportSourceKind.ONLINE_RELEASE,
+                                repository = asset.repository,
+                                releaseTag = asset.releaseTag,
+                            ),
                         )
                     }
                     "FAILED" -> {
@@ -152,6 +176,7 @@ object DriverRepository {
         execute: RootCommand,
         downloadNonce: String?,
         expectedSha256: String?,
+        source: DriverImportSource,
     ): DriverImportResult {
         val operationNonce = downloadNonce ?: nonce()
         if (downloadNonce != null && !downloadNonce.matches(Regex("[0-9a-f]{1,64}"))) {
@@ -179,7 +204,7 @@ object DriverRepository {
             if (expectedSha256 != null && !staged.archiveSha256.equals(expectedSha256, ignoreCase = true)) {
                 throw DriverStoreException(DriverArchiveError.INVALID_ARCHIVE_HASH)
             }
-            return publishStaged(staged, importedAtEpochMillis, execute)
+            return publishStaged(staged, importedAtEpochMillis, execute, source)
         } catch (error: DriverStoreException) {
             return DriverImportResult.Rejected(error.code)
         } catch (error: CancellationException) {
@@ -256,11 +281,13 @@ object DriverRepository {
         staged: DriverStagedImport,
         importedAtEpochMillis: Long,
         execute: RootCommand = PlatformBridge::exec,
+        source: DriverImportSource = DriverImportSource(),
     ): DriverImportResult {
         if (!Regex("\\.stage-[0-9a-f]{1,64}").matches(staged.stageName)) {
             return DriverImportResult.Rejected(DriverArchiveError.INVALID_ZIP)
         }
         val stage = "$root/${staged.stageName}"
+        val normalizedSource = source.sanitized()
         try {
             if (!Regex("[0-9a-f]{64}").matches(staged.archiveSha256)) {
                 throw DriverStoreException(DriverArchiveError.INVALID_ARCHIVE_HASH)
@@ -308,12 +335,40 @@ object DriverRepository {
                             .stdout.substringBefore(' ').lowercase()
                         if (installedHash != expectedHash) throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
                     }
-                    return@mutate DriverImportResult.Accepted(existing.info())
+                    val updated = if (
+                        existing.source.kind == DriverImportSourceKind.UNKNOWN &&
+                        normalizedSource.kind != DriverImportSourceKind.UNKNOWN
+                    ) {
+                        existing.copy(source = normalizedSource)
+                    } else {
+                        existing
+                    }
+                    if (updated != existing) {
+                        val preparedIndex = prepareIndex(
+                            latest.map { record ->
+                                if (record.driverId == updated.driverId) updated else record
+                            },
+                            execute,
+                        )
+                        try {
+                            checked("mv ${quote(preparedIndex)} ${quote(indexPath)}", execute)
+                        } finally {
+                            runCatching { execute("rm -f ${quote(preparedIndex)}") }
+                        }
+                    }
+                    return@mutate DriverImportResult.Accepted(updated.info())
                 }
                 val occupied = execute("test -e ${quote(final)} || test -L ${quote(final)}")
                 if (occupied.errno == 0) throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
-                val record = DriverRecord(driver.driverId, driver.name, driver.libraryName, driver.abi,
-                    importedAtEpochMillis, staged.archiveSha256.lowercase())
+                val record = DriverRecord(
+                    driverId = driver.driverId,
+                    name = driver.name,
+                    libraryName = driver.libraryName,
+                    abi = driver.abi,
+                    importedAtEpochMillis = importedAtEpochMillis,
+                    archiveSha256 = staged.archiveSha256.lowercase(),
+                    source = normalizedSource,
+                )
                 val preparedIndex = prepareIndex(latest + record, execute)
                 var published = false
                 try {
