@@ -4,12 +4,9 @@ import androidx.compose.runtime.Immutable
 import io.github.nku100.webui.data.DriverArchiveError
 import io.github.nku100.webui.data.DriverDeleteResult
 import io.github.nku100.webui.data.DriverInfo
-import io.github.nku100.webui.data.DriverDirectory
-import io.github.nku100.webui.data.DriverPathEntry
 import io.github.nku100.webui.data.DriverRelease
 import io.github.nku100.webui.data.DriverReleaseAsset
 import io.github.nku100.webui.data.DriverSources
-import io.github.nku100.webui.data.DriverPathError
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.data.withPackageSettings
@@ -33,11 +30,6 @@ data class DriversActions(
     val onOpenRepositories: () -> Unit = {},
     val onOpenDriverApps: (String) -> Unit = {},
     val onOpenZipPicker: () -> Unit = {},
-    val onBrowseZipDirectory: (String) -> Unit = {},
-    val onSelectZip: (DriverPathEntry) -> Unit = {},
-    val onRetryZipDirectory: () -> Unit = {},
-    val onCancelZipPicker: () -> Unit = {},
-    val onImportSelectedZip: () -> Unit = {},
     val onDelete: (String, Boolean) -> Unit = { _, _ -> },
     val onRetryList: () -> Unit = {},
     val onUpdateSortConfig: (DriverSortConfig) -> Unit = {},
@@ -70,90 +62,6 @@ data class DriverDownloadUiState(
 )
 
 @Immutable
-data class DriverZipPickerState(
-    val isOpen: Boolean = false,
-    val path: String = DOWNLOADS_PATH,
-    val entries: List<DriverPathEntry> = emptyList(),
-    val isLoading: Boolean = false,
-    val error: DriverPathError? = null,
-    val selectedFileName: String? = null,
-) {
-    val isAtStorageRoot: Boolean get() = path == STORAGE_ROOT
-    val selectedZipPath: String? get() = selectedFileName?.let { "$path/$it" }
-
-    fun breadcrumbPaths(): List<String> {
-        if (!isSafeDirectoryPath(path)) return listOf(STORAGE_ROOT)
-        val segments = path.removePrefix(STORAGE_ROOT).split('/').filter(String::isNotEmpty)
-        val paths = mutableListOf(STORAGE_ROOT)
-        var current = STORAGE_ROOT
-        segments.forEach { segment ->
-            current = "$current/$segment"
-            paths += current
-        }
-        return paths
-    }
-
-    fun open(): DriverZipPickerState = copy(
-        isOpen = true,
-        path = DOWNLOADS_PATH,
-        entries = emptyList(),
-        isLoading = true,
-        error = null,
-        selectedFileName = null,
-    )
-
-    fun loading(nextPath: String): DriverZipPickerState = if (isSafeDirectoryPath(nextPath)) copy(
-        path = nextPath,
-        entries = emptyList(),
-        isLoading = true,
-        error = null,
-        selectedFileName = null,
-    ) else failed(DriverPathError.INVALID_PATH)
-
-    fun loaded(directory: DriverDirectory): DriverZipPickerState = if (directory.path == path) copy(
-        entries = directory.entries,
-        isLoading = false,
-        error = null,
-    ) else failed(DriverPathError.STORAGE_ERROR)
-
-    fun failed(pathError: DriverPathError): DriverZipPickerState = copy(
-        entries = emptyList(),
-        isLoading = false,
-        error = pathError,
-        selectedFileName = null,
-    )
-
-    fun select(entry: DriverPathEntry): DriverZipPickerState = if (
-        !entry.isDirectory && entries.contains(entry) && entry.name.endsWith(".zip", ignoreCase = true)
-    ) copy(selectedFileName = entry.name) else this
-
-    fun childPath(entry: DriverPathEntry): String? = if (
-        entry.isDirectory && entries.contains(entry) && isSafePathSegment(entry.name)
-    ) "$path/${entry.name}" else null
-
-    fun parentPath(): String? {
-        if (!isSafeDirectoryPath(path) || isAtStorageRoot) return null
-        return path.substringBeforeLast('/').takeIf { it.isNotEmpty() }
-    }
-
-    fun close(): DriverZipPickerState = DriverZipPickerState()
-
-    private fun isSafeDirectoryPath(candidate: String): Boolean =
-        (candidate == STORAGE_ROOT || candidate.startsWith("$STORAGE_ROOT/")) &&
-            '\\' !in candidate && '\u0000' !in candidate &&
-            candidate.removePrefix("$STORAGE_ROOT").split('/').all { it.isEmpty() || it != "." && it != ".." }
-
-    private fun isSafePathSegment(segment: String): Boolean =
-        segment.isNotEmpty() && segment != "." && segment != ".." && '/' !in segment &&
-            '\\' !in segment && '\u0000' !in segment
-
-    companion object {
-        const val STORAGE_ROOT = "/storage/emulated/0"
-        const val DOWNLOADS_PATH = "$STORAGE_ROOT/Download"
-    }
-}
-
-@Immutable
 data class DriversUiState(
     val drivers: List<DriverInfo> = emptyList(),
     val sortConfig: DriverSortConfig = DriverSortConfig(),
@@ -163,7 +71,6 @@ data class DriversUiState(
     val importedDriver: DriverInfo? = null,
     val deleteError: DriverDeleteResult? = null,
     val deleteResetCount: Int = 0,
-    val zipPicker: DriverZipPickerState = DriverZipPickerState(),
     val repositories: List<String> = DriverSources.defaults,
     val expandedRepository: String? = null,
     val repositoryReleases: Map<String, DriverRepositoryReleases> = emptyMap(),

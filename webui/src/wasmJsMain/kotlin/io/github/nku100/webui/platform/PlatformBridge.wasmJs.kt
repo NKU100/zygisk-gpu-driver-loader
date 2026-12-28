@@ -10,7 +10,7 @@ import kotlin.js.Promise
 
 private var ksuBridge: JsAny? = null
 
-private fun requireKsuBridge(): JsAny {
+internal fun requireKsuBridge(): JsAny {
     ksuBridge?.let { return it }
     return retainKsuBridgeJs()?.also { ksuBridge = it }
         ?: error("KernelSU bridge is not initialized")
@@ -347,7 +347,7 @@ private object WebViewFileInput : RawFileInput {
     override fun close(id: String): Boolean = ksuInputStreamCloseJs(requireKsuBridge(), id)
 }
 
-private object WebViewFileOutput : RawFileOutput {
+internal object WebViewFileOutput : RawFileOutput {
     override fun open(path: String, append: Boolean): String =
         ksuOutputStreamOpenJs(requireKsuBridge(), path, append)
     override fun write(id: String, base64: String): Boolean =

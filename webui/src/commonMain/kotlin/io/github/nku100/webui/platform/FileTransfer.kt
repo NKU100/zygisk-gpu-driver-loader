@@ -71,6 +71,22 @@ suspend fun writeBytesChunked(
     afterChunk: suspend () -> Unit = {},
 ) {
     require(chunkSize > 0) { "chunkSize must be positive" }
+    var offset = 0
+    writeBase64Chunks(output, path, afterChunk) {
+        if (offset >= bytes.size) return@writeBase64Chunks null
+        val end = minOf(offset + chunkSize, bytes.size)
+        val encoded = Base64.Default.encode(bytes.copyOfRange(offset, end))
+        offset = end
+        encoded
+    }
+}
+
+internal suspend fun writeBase64Chunks(
+    output: RawFileOutput,
+    path: String,
+    afterChunk: suspend () -> Unit = {},
+    nextChunk: suspend () -> String?,
+) {
     val id = output.open(path, false)
     if (id.isEmpty()) {
         throw FileTransferException("Failed to open file for writing: $path")
@@ -81,14 +97,11 @@ suspend fun writeBytesChunked(
         close = { output.close(id) },
         failureMessage = "Failed to close output stream: $path",
     ) {
-        var offset = 0
-        while (offset < bytes.size) {
-            val end = minOf(offset + chunkSize, bytes.size)
-            val encoded = Base64.Default.encode(bytes.copyOfRange(offset, end))
+        while (true) {
+            val encoded = nextChunk() ?: break
             if (!output.write(id, encoded)) {
                 throw FileTransferException("Failed to write file: $path")
             }
-            offset = end
             afterChunk()
         }
         if (!output.flush(id)) {

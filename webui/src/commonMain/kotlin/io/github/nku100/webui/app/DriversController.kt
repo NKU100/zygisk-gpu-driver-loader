@@ -3,25 +3,21 @@ package io.github.nku100.webui.app
 import io.github.nku100.webui.data.DriverArchiveError
 import io.github.nku100.webui.data.DriverDeleteOutcome
 import io.github.nku100.webui.data.DriverDeleteResult
-import io.github.nku100.webui.data.DriverDirectory
 import io.github.nku100.webui.data.DriverDownloadProgress
 import io.github.nku100.webui.data.DriverImportResult
 import io.github.nku100.webui.data.DriverInfo
-import io.github.nku100.webui.data.DriverPathEntry
-import io.github.nku100.webui.data.DriverPathError
-import io.github.nku100.webui.data.DriverPathException
 import io.github.nku100.webui.data.DriverRelease
 import io.github.nku100.webui.data.DriverReleaseAsset
 import io.github.nku100.webui.data.DriverRepository
 import io.github.nku100.webui.data.DriverSources
 import io.github.nku100.webui.data.ModuleConfig
+import io.github.nku100.webui.platform.PickedDriverZip
 import io.github.nku100.webui.platform.awaitNextFrame
 import io.github.nku100.webui.ui.screen.drivers.DriverAppsDraft
 import io.github.nku100.webui.ui.screen.drivers.DriverDownloadUiState
 import io.github.nku100.webui.ui.screen.drivers.DriverRepositoryReleases
 import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
-import io.github.nku100.webui.ui.screen.drivers.DriverZipPickerState
 import io.github.nku100.webui.ui.screen.drivers.DriversUiState
 import io.github.nku100.webui.ui.screen.drivers.withPackageDriver
 import kotlinx.coroutines.CancellationException
@@ -38,8 +34,7 @@ class DriversController(
     private val moduleController: ModuleController,
     private val scope: CoroutineScope,
     private val listInstalled: suspend () -> List<DriverInfo> = DriverRepository::listDrivers,
-    private val listDirectory: suspend (String) -> DriverDirectory = DriverRepository::listZipDirectory,
-    private val importZip: suspend (String) -> DriverImportResult = DriverRepository::importDriverZip,
+    private val importZip: suspend (String, String) -> DriverImportResult = DriverRepository::importDriverZip,
     private val deleteInstalled: suspend (String, Boolean) -> DriverDeleteOutcome = DriverRepository::deleteDriver,
     private val downloadAndImport: suspend (
         DriverReleaseAsset,
@@ -88,61 +83,8 @@ class DriversController(
         }
     }
 
-    fun openDriverZipPicker(): Job = scope.launch {
-        val current = _state.value
-        if (current.isBusy) return@launch
-        _state.update {
-            it.copy(
-                importError = null,
-                importedDriver = null,
-                deleteError = null,
-                zipPicker = it.zipPicker.open(),
-            )
-        }
-        readDriverZipDirectory(DriverZipPickerState.DOWNLOADS_PATH)
-    }
-
-    fun browseDriverZipDirectory(path: String): Job = scope.launch {
-        readDriverZipDirectory(path)
-    }
-
-    fun retryDriverZipDirectory(): Job = scope.launch {
-        readDriverZipDirectory(_state.value.zipPicker.path)
-    }
-
-    fun selectDriverZip(entry: DriverPathEntry) {
-        _state.update { it.copy(zipPicker = it.zipPicker.select(entry)) }
-    }
-
-    fun closeDriverZipPicker() {
-        _state.update { it.copy(zipPicker = it.zipPicker.close()) }
-    }
-
-    fun importSelectedDriverZip(): Job = scope.launch {
-        val path = _state.value.zipPicker.selectedZipPath ?: return@launch
-        closeDriverZipPicker()
-        importDriverZip(path)
-    }
-
-    private suspend fun readDriverZipDirectory(path: String) {
-        val picker = _state.value.zipPicker
-        if (!picker.isOpen || _state.value.isBusy) return
-        _state.update { it.copy(zipPicker = it.zipPicker.loading(path)) }
-        try {
-            val directory = listDirectory(path)
-            _state.update { it.copy(zipPicker = it.zipPicker.loaded(directory)) }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: DriverPathException) {
-            _state.update { it.copy(zipPicker = it.zipPicker.failed(error.error)) }
-        } catch (_: Exception) {
-            _state.update { it.copy(zipPicker = it.zipPicker.failed(DriverPathError.STORAGE_ERROR)) }
-        }
-    }
-
-    private suspend fun importDriverZip(path: String) {
-        val current = _state.value
-        if (current.isBusy) return
+    internal fun importDriverZip(zip: PickedDriverZip): Job = scope.launch {
+        if (_state.value.isBusy) return@launch
         _state.update {
             it.copy(
                 isBusy = true,
@@ -152,7 +94,7 @@ class DriversController(
             )
         }
         try {
-            when (val result = importZip(path)) {
+            when (val result = zip.importWith(importZip)) {
                 is DriverImportResult.Accepted -> {
                     _state.update { it.afterSuccessfulImport(result.driver) }
                     refreshDriverList()

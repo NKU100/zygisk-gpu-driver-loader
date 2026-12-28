@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 
 class DriverHelperLaunchTest {
     @Test
-    fun listUsesFirstAvailableDalvikvm64() {
+    fun stageUsesFirstAvailableDalvikvm64() {
         withLaunchers { launchers ->
             launchers.install(launchers.artDalvik, "printf 'DALVIK_ART %s\\n' \"\$*\"")
             launchers.install(launchers.systemDalvik, "printf 'DALVIK_SYSTEM %s\\n' \"\$*\"")
@@ -22,28 +22,28 @@ class DriverHelperLaunchTest {
                 "printf 'APP_PROCESS %s %s\\n' \"\${CLASSPATH:-}\" \"\$*\"",
             )
 
-            val output = launchers.runListCommand()
+            val output = launchers.runStageCommand()
 
             assertTrue(output.contains("DALVIK_ART -cp "))
-            assertTrue(output.contains("io.github.nku100.gpudriver.DriverHelper list /storage/emulated/0/Download"))
+            assertTrue(output.contains("io.github.nku100.gpudriver.DriverHelper stage /cache/temp.zip"))
             assertFalse(output.contains("DALVIK_SYSTEM"))
             assertFalse(output.contains("APP_PROCESS"))
         }
     }
 
     @Test
-    fun listFallsBackToAppProcessWithoutDalvikvm64() {
+    fun stageFallsBackToAppProcessWithoutDalvikvm64() {
         withLaunchers { launchers ->
             launchers.install(
                 launchers.appProcess,
                 "printf 'APP_PROCESS %s %s\\n' \"\${CLASSPATH:-}\" \"\$*\"",
             )
 
-            val output = launchers.runListCommand()
+            val output = launchers.runStageCommand()
 
             assertTrue(output.contains("APP_PROCESS "))
             assertTrue(output.contains("/driver-helper.dex "))
-            assertTrue(output.contains("/system/bin io.github.nku100.gpudriver.DriverHelper list /storage/emulated/0/Download"))
+            assertTrue(output.contains("/system/bin io.github.nku100.gpudriver.DriverHelper stage /cache/temp.zip"))
         }
     }
 
@@ -54,7 +54,7 @@ class DriverHelperLaunchTest {
             val process = ProcessBuilder("sh").redirectErrorStream(true).start()
             try {
                 process.outputStream.bufferedWriter().use { input ->
-                    input.write(launchers.rewrittenListCommand())
+                    input.write(launchers.rewrittenStageCommand())
                     input.newLine()
                     input.write("printf 'SHELL_ALIVE:%s\\n' \"\$?\"")
                     input.newLine()
@@ -94,15 +94,19 @@ class DriverHelperLaunchTest {
             assertTrue(path.toFile().setExecutable(true))
         }
 
-        fun runListCommand(): String = runShell(rewrite(captureListCommand()))
+        fun runStageCommand(): String = runShell(rewrite(captureStageCommand()))
 
-        fun rewrittenListCommand(): String = rewrite(captureListCommand())
+        fun rewrittenStageCommand(): String = rewrite(captureStageCommand())
 
-        private fun captureListCommand(): String = runBlocking {
+        private fun captureStageCommand(): String = runBlocking {
             var command = ""
-            DriverRepository.listZipDirectory("/storage/emulated/0/Download") {
-                command = it
-                ShellResult(0, "DRIVER_IMPORT_V1\tOK\tLIST\n", "")
+            DriverRepository.importDriverZip("/cache/temp.zip", "Turnip.zip", 1L) {
+                if ("DriverHelper" in it) {
+                    command = it
+                    ShellResult(1, "", "stop after launch")
+                } else {
+                    ShellResult(0, "", "")
+                }
             }
             command
         }

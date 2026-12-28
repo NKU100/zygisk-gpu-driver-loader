@@ -48,7 +48,6 @@ internal typealias RootCommand = suspend (String) -> ShellResult
 
 /** Root-owned driver registry. Only completed directories referenced by index.json are visible. */
 object DriverRepository {
-    private const val MAX_ARCHIVE_BYTES = 512L * 1024 * 1024
     private val json = Json { ignoreUnknownKeys = true }
     private val root = "/data/adb/${ModuleInfo.MODULE_ID}/drivers"
     private val indexPath = "$root/index.json"
@@ -67,20 +66,12 @@ object DriverRepository {
         "/system/bin/dalvikvm64",
     )
 
-    suspend fun listZipDirectory(path: String): DriverDirectory =
-        listZipDirectory(path, PlatformBridge::execDriverImport)
-
-    internal suspend fun listZipDirectory(path: String, execute: RootCommand): DriverDirectory {
-        val result = execute(helperCommand("list", path))
-        if (result.errno != 0 && result.stdout.isBlank()) throw DriverPathException(DriverPathError.STORAGE_ERROR)
-        return parseDirectoryProtocol(path, result.stdout)
-    }
-
-    suspend fun importDriverZip(path: String): DriverImportResult =
-        importDriverZip(path, PlatformBridge.currentTimeMillis(), PlatformBridge::execDriverImport)
+    internal suspend fun importDriverZip(path: String, fileName: String): DriverImportResult =
+        importDriverZip(path, fileName, PlatformBridge.currentTimeMillis(), PlatformBridge::execDriverImport)
 
     internal suspend fun importDriverZip(
         path: String,
+        fileName: String,
         importedAtEpochMillis: Long,
         execute: RootCommand,
     ): DriverImportResult = importDriverArchive(
@@ -91,7 +82,7 @@ object DriverRepository {
         expectedSha256 = null,
         source = DriverImportSource(
             kind = DriverImportSourceKind.LOCAL_ZIP,
-            fileName = path.substringAfterLast('/'),
+            fileName = fileName,
         ),
     )
 
@@ -396,36 +387,6 @@ object DriverRepository {
         }
     }
 
-    internal fun parseDirectoryProtocol(path: String, output: String): DriverDirectory {
-        return try {
-            val lines = protocolLines(output)
-            helperErrorCode(lines.firstOrNull())?.let { throw DriverPathException(pathError(it)) }
-            if (lines.firstOrNull() != "$IMPORT_PROTOCOL\tOK\tLIST") {
-                throw DriverPathException(DriverPathError.STORAGE_ERROR)
-            }
-            val entries = lines.drop(1).map { line ->
-                val fields = line.split('\t')
-                if (fields.size != 2) throw DriverPathException(DriverPathError.STORAGE_ERROR)
-                val name = decodeProtocolText(fields[1])
-                if (!isSafePathEntryName(name)) throw DriverPathException(DriverPathError.STORAGE_ERROR)
-                val isDirectory = when (fields[0]) {
-                    "DIR" -> true
-                    "ZIP" -> false
-                    else -> throw DriverPathException(DriverPathError.STORAGE_ERROR)
-                }
-                if (!isDirectory && !name.endsWith(".zip", ignoreCase = true)) {
-                    throw DriverPathException(DriverPathError.STORAGE_ERROR)
-                }
-                DriverPathEntry(name, isDirectory)
-            }
-            DriverDirectory(path, entries)
-        } catch (error: DriverPathException) {
-            throw error
-        } catch (_: Exception) {
-            throw DriverPathException(DriverPathError.STORAGE_ERROR)
-        }
-    }
-
     internal fun parseStagedProtocol(output: String): DriverStagedImport {
         val lines = protocolLines(output)
         helperErrorCode(lines.firstOrNull())?.let { throw DriverStoreException(archiveError(it)) }
@@ -478,7 +439,7 @@ object DriverRepository {
                     val size = fields[2].toLongOrNull()
                     val hash = fields[3]
                     if (!seenEntries.contains(name) || size == null || size <= 0 ||
-                        size > MAX_ARCHIVE_BYTES || !Regex("[0-9a-f]{64}").matches(hash) ||
+                        size > DriverSources.MAX_ARCHIVE_BYTES || !Regex("[0-9a-f]{64}").matches(hash) ||
                         fileHashes.put(name, hash) != null) {
                         throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
                     }
@@ -520,12 +481,6 @@ object DriverRepository {
         return null
     }
 
-    private fun pathError(code: String): DriverPathError = when (code) {
-        "INVALID_PATH" -> DriverPathError.INVALID_PATH
-        "ACCESS_DENIED" -> DriverPathError.ACCESS_DENIED
-        else -> DriverPathError.STORAGE_ERROR
-    }
-
     private fun archiveError(code: String): DriverArchiveError = when (code) {
         "INVALID_PATH" -> DriverArchiveError.INVALID_ZIP
         "ACCESS_DENIED", "STORAGE_ERROR", "INVALID_ARGUMENT" -> DriverArchiveError.STORAGE_ERROR
@@ -562,22 +517,14 @@ object DriverRepository {
         byteArrayOf()
     }
 
-    private fun isSafePathEntryName(name: String): Boolean =
-        name.isNotEmpty() && name != "." && name != ".." && '/' !in name && '\\' !in name && '\u0000' !in name
-
     private fun helperCommand(vararg arguments: String): String =
         helperInvocation(arguments.toList(), preferDalvikVm64 = true)
 
     private fun appProcessHelperCommand(vararg arguments: String): String =
         helperInvocation(arguments.toList(), preferDalvikVm64 = false)
 
-    // list/stage are pure Java and prefer dalvikvm64, falling back to app_process.
-    // On Android 17 this cuts helper startup from ~1.1s to ~0.24s without adding
-    // native binaries. System ls has version-dependent escaping and cannot
-    // enforce symlink containment; toybox/BusyBox cannot replace strict ZIP
-    // validation or system-CA HTTPS; a C++ list helper (~35ms) was deferred to
-    // avoid maintaining another per-ABI executable. download must stay on
-    // app_process because Conscrypt needs Android Runtime JNI.
+    // stage is pure Java. dalvikvm64 cuts startup from ~1.1s to ~0.24s on Android 17
+    // without adding a per-ABI executable. download needs app_process for Conscrypt JNI.
     // Run the helper inside a subshell so it cannot replace the interactive
     // shell libsu uses to delimit jobs. A top-level exec skips libsu's exit
     // marker and makes ksu.exec report exit code 1 even when the helper succeeds.

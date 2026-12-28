@@ -119,7 +119,6 @@ fun DriversPage(
     LaunchedEffect(isActive) {
         if (!isActive) {
             confirmDeleteId = null
-            if (state.zipPicker.isOpen) actions.onCancelZipPicker()
         }
     }
 
@@ -318,15 +317,6 @@ fun DriversPage(
                     confirmDeleteId = null
                     actions.onDelete(driverId, state.isBound(driverId, config))
                 },
-            )
-
-            DriverZipPickerDialog(
-                state = state,
-                onBrowseDirectory = actions.onBrowseZipDirectory,
-                onSelectZip = actions.onSelectZip,
-                onRetry = actions.onRetryZipDirectory,
-                onCancel = actions.onCancelZipPicker,
-                onImport = actions.onImportSelectedZip,
             )
         }
     }

@@ -47,6 +47,21 @@ class FileTransferTest {
     }
 
     @Test
+    fun failedChunkSourceClosesPartialOutputWithoutFlushingOrReadingAgain() = runTest {
+        val output = FakeOutput()
+        var reads = 0
+        assertFailsWith<IllegalStateException> {
+            writeBase64Chunks(output, "/local.zip") {
+                if (reads++ == 0) Base64.encode(byteArrayOf(1, 2)) else error("read failed")
+            }
+        }
+        assertEquals(2, reads)
+        assertContentEquals(byteArrayOf(1, 2), output.decodedBytes())
+        assertEquals(1, output.closeCalls)
+        assertTrue("flush" !in output.events)
+    }
+
+    @Test
     fun emptyStreamIdFailsWithoutFurtherCalls() = runTest {
         val input = FakeInput(ByteArray(1), openId = "")
         val output = FakeOutput(openId = "")

@@ -2,6 +2,7 @@ package io.github.nku100.webui.app
 
 import io.github.nku100.webui.ModuleInfo
 import io.github.nku100.webui.data.ConfigRepository
+import io.github.nku100.webui.data.DriverArchiveError
 import io.github.nku100.webui.data.DriverDeleteOutcome
 import io.github.nku100.webui.data.DriverDeleteResult
 import io.github.nku100.webui.data.DriverImportResult
@@ -20,6 +21,7 @@ import io.github.nku100.webui.ui.screen.drivers.DriverSortType
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import kotlin.test.Test
@@ -58,6 +60,68 @@ class DriversControllerTest {
         importedAtEpochMillis = 1L,
         archiveSha256 = "a".repeat(64),
     )
+
+    @Test
+    fun selectedZipReservesImportBeforeCopyAndPublishesOnlyOnce() = runTest {
+        val files = FakeFileStore()
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            listInstalled = { listOf(installed) },
+            importZip = { path, name ->
+                assertEquals("/cache/temp.zip", path)
+                assertEquals("驱动 O'Brien.zip", name)
+                DriverImportResult.Accepted(installed)
+            },
+        )
+        val copying = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val first = controller.importDriverZip { importZip ->
+            copying.complete(Unit)
+            release.await()
+            importZip("/cache/temp.zip", "驱动 O'Brien.zip")
+        }
+        copying.await()
+        assertTrue(controller.state.value.isBusy)
+        var secondCopyStarted = false
+        controller.importDriverZip {
+            secondCopyStarted = true
+            DriverImportResult.Accepted(installed)
+        }.join()
+        assertFalse(secondCopyStarted)
+        assertTrue(controller.state.value.isBusy)
+        release.complete(Unit)
+        first.join()
+        assertFalse(controller.state.value.isBusy)
+        assertEquals(installed, controller.state.value.importedDriver)
+        assertEquals(listOf(installed), controller.state.value.drivers)
+    }
+
+    @Test
+    fun failedAndCancelledCopiesLeaveInstalledDriversAndReleaseBusyState() = runTest {
+        val files = FakeFileStore()
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            listInstalled = { listOf(installed) },
+        )
+        controller.load()
+        yield()
+        controller.importDriverZip { error("provider denied access") }.join()
+        assertEquals(DriverArchiveError.STORAGE_ERROR, controller.state.value.importError)
+        assertFalse(controller.state.value.isBusy)
+        val copying = CompletableDeferred<Unit>()
+        val job = controller.importDriverZip {
+            copying.complete(Unit)
+            awaitCancellation()
+        }
+        copying.await()
+        job.cancel()
+        job.join()
+        assertFalse(controller.state.value.isBusy)
+        assertNull(controller.state.value.importError)
+        assertEquals(listOf(installed), controller.state.value.drivers)
+    }
 
     @Test
     fun loadPublishesInstalledDriversAndConfiguredRepositories() = runTest {

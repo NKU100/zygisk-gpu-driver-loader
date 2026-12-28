@@ -27,6 +27,7 @@ import io.github.nku100.webui.platform.PlatformBackDispatcher
 import io.github.nku100.webui.platform.PlatformKind
 import io.github.nku100.webui.platform.navigationBarBottomPadding
 import io.github.nku100.webui.platform.platformKind
+import io.github.nku100.webui.platform.rememberDriverZipPicker
 import io.github.nku100.webui.ui.component.GlassMenuHost
 import io.github.nku100.webui.ui.component.LocalOverlayBackState
 import io.github.nku100.webui.ui.component.OverlayBackState
@@ -75,16 +76,12 @@ fun App(viewModel: AppViewModel) {
     val appsSearchPanel = remember { SearchPanelState() }
     val overlayBackState = remember { OverlayBackState() }
     val keyboardController = LocalSoftwareKeyboardController.current
-    val driversActions = remember(container.driversController, navigator) {
+    val openZipPicker = rememberDriverZipPicker { container.driversController.importDriverZip(it) }
+    val driversActions = remember(container.driversController, navigator, openZipPicker) {
         DriversActions(
             onOpenRepositories = { navigator.push(Route.DriverRepositories) },
             onOpenDriverApps = { navigator.push(Route.DriverApps(it)) },
-            onOpenZipPicker = { container.driversController.openDriverZipPicker() },
-            onBrowseZipDirectory = { container.driversController.browseDriverZipDirectory(it) },
-            onSelectZip = container.driversController::selectDriverZip,
-            onRetryZipDirectory = { container.driversController.retryDriverZipDirectory() },
-            onCancelZipPicker = container.driversController::closeDriverZipPicker,
-            onImportSelectedZip = { container.driversController.importSelectedDriverZip() },
+            onOpenZipPicker = openZipPicker,
             onDelete = { driverId, resetBindings ->
                 container.driversController.deleteDriver(driverId, resetBindings)
             },

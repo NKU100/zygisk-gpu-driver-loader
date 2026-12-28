@@ -27,7 +27,7 @@ import io.github.nku100.webui.generated.resources.driver_apps_discard_all
 import io.github.nku100.webui.generated.resources.driver_apps_save_failed
 import io.github.nku100.webui.generated.resources.driver_apps_unsaved_message
 import io.github.nku100.webui.generated.resources.driver_apps_unsaved_title
-import io.github.nku100.webui.generated.resources.driver_picker_retry
+import io.github.nku100.webui.generated.resources.driver_apps_retry
 import io.github.nku100.webui.generated.resources.loading
 import io.github.nku100.webui.generated.resources.root_list_failed
 import io.github.nku100.webui.platform.PlatformBridge
@@ -73,7 +73,7 @@ fun DriverAppsRoute(
             )
             if (!loading) {
                 DriverTextActionButton(
-                    text = stringResource(Res.string.driver_picker_retry),
+                    text = stringResource(Res.string.driver_apps_retry),
                     modifier = Modifier.padding(bottom = 8.dp),
                     onClick = onRetry,
                 )

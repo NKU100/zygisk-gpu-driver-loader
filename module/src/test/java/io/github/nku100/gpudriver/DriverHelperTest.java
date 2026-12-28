@@ -35,39 +35,6 @@ public final class DriverHelperTest {
     public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
     @Test
-    public void listsOnlyDirectoriesAndZipFilesInStableOrder() throws Exception {
-        Path shared = temporaryFolder.newFolder("shared").toPath();
-        Files.createDirectory(shared.resolve("z-dir"));
-        Files.createDirectory(shared.resolve("A dir"));
-        Files.write(shared.resolve("b.ZIP"), new byte[]{1});
-        Files.write(shared.resolve("a.txt"), new byte[]{2});
-        Files.write(shared.resolve("a.zip"), new byte[]{3});
-
-        List<DriverHelper.PathEntry> entries = DriverHelper.listDirectory(shared, shared);
-
-        assertEquals(Arrays.asList("A dir/", "z-dir/", "a.zip", "b.ZIP"), display(entries));
-    }
-
-    @Test
-    public void returnsNamesWithSpacesAndUnicode() throws Exception {
-        Path shared = temporaryFolder.newFolder("共享 空间").toPath();
-        Files.createDirectory(shared.resolve("驱动 包"));
-        Files.write(shared.resolve("Turnip 驱动.zip"), new byte[]{1});
-
-        List<DriverHelper.PathEntry> entries = DriverHelper.listDirectory(shared, shared);
-
-        assertEquals(Arrays.asList("驱动 包/", "Turnip 驱动.zip"), display(entries));
-    }
-
-    @Test
-    public void rejectsPathsOutsideStorageRoot() throws Exception {
-        Path shared = temporaryFolder.newFolder("shared").toPath();
-        Path outside = temporaryFolder.newFolder("outside").toPath();
-
-        assertFailure("INVALID_PATH", () -> DriverHelper.listDirectory(outside, shared));
-    }
-
-    @Test
     public void rejectsSymlinkedSource() throws Exception {
         Path shared = temporaryFolder.newFolder("shared").toPath();
         Path outsideZip = temporaryFolder.getRoot().toPath().resolve("outside.zip");
@@ -366,14 +333,6 @@ public final class DriverHelperTest {
         try (java.util.stream.Stream<Path> children = Files.list(directory)) {
             assertEquals(0, children.count());
         }
-    }
-
-    private static List<String> display(List<DriverHelper.PathEntry> entries) {
-        java.util.ArrayList<String> names = new java.util.ArrayList<>();
-        for (DriverHelper.PathEntry entry : entries) {
-            names.add(entry.name + (entry.directory ? "/" : ""));
-        }
-        return names;
     }
 
     private static List<String> fileNames(List<DriverHelper.StagedFile> files) {

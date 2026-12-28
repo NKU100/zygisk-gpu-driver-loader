@@ -17,7 +17,6 @@ import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
@@ -44,7 +43,6 @@ import javax.net.ssl.HttpsURLConnection;
 
 public final class DriverHelper {
     private static final String PROTOCOL = "DRIVER_IMPORT_V1";
-    private static final Path SHARED_ROOT = Paths.get("/storage/emulated/0");
     private static final Limits DEFAULT_LIMITS = new Limits(
             512L * 1024 * 1024, 4L * 1024 * 1024, 4096, 64 * 1024, 128, 512L * 1024 * 1024);
     private static final int DOWNLOAD_CONNECT_TIMEOUT_MS = 20_000;
@@ -61,14 +59,6 @@ public final class DriverHelper {
         PrintStream output = System.out;
         boolean downloadCommand = args.length > 0 && "download".equals(args[0]);
         try {
-            if (args.length == 2 && "list".equals(args[0])) {
-                List<PathEntry> entries = listDirectory(parsePathArgument(args[1]), SHARED_ROOT);
-                output.println(PROTOCOL + "\tOK\tLIST");
-                for (PathEntry entry : entries) {
-                    output.println((entry.directory ? "DIR" : "ZIP") + "\t" + encode(entry.name));
-                }
-                return;
-            }
             if (args.length == 5 && "download".equals(args[0])) {
                 download(
                         args[1],
@@ -113,50 +103,6 @@ public final class DriverHelper {
             output.println("FILE\t" + encode(file.name) + "\t" + file.size + "\t" + file.sha256);
         }
         output.println("STAGE\t" + staged.stageName);
-    }
-
-    static List<PathEntry> listDirectory(Path requestedPath, Path storageRoot) throws HelperException {
-        Path root = realPath(storageRoot, "ACCESS_DENIED");
-        Path requested = requestedPath.toAbsolutePath().normalize();
-        Path lexicalRoot = storageRoot.toAbsolutePath().normalize();
-        if (!requested.startsWith(lexicalRoot)) throw new HelperException("INVALID_PATH");
-        Path directory = realPath(requested, "ACCESS_DENIED");
-        if (!directory.startsWith(root)) throw new HelperException("INVALID_PATH");
-        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw new HelperException("INVALID_PATH");
-
-        List<PathEntry> entries = new ArrayList<>();
-        try (DirectoryStream<Path> children = Files.newDirectoryStream(directory)) {
-            for (Path child : children) {
-                String name = child.getFileName().toString();
-                if (!isDisplayable(name)) continue;
-                if (Files.isSymbolicLink(child)) {
-                    Path target;
-                    try {
-                        target = child.toRealPath();
-                    } catch (IOException error) {
-                        continue;
-                    }
-                    if (!target.startsWith(root)) continue;
-                    if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) entries.add(new PathEntry(name, true));
-                    continue;
-                }
-                if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
-                    entries.add(new PathEntry(name, true));
-                } else if (Files.isRegularFile(child, LinkOption.NOFOLLOW_LINKS) &&
-                        name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
-                    entries.add(new PathEntry(name, false));
-                }
-            }
-        } catch (SecurityException error) {
-            throw new HelperException("ACCESS_DENIED", error);
-        } catch (IOException error) {
-            throw new HelperException("ACCESS_DENIED", error);
-        }
-        entries.sort(Comparator
-                .comparing((PathEntry entry) -> !entry.directory)
-                .thenComparing(entry -> entry.name.toLowerCase(Locale.ROOT))
-                .thenComparing(entry -> entry.name));
-        return Collections.unmodifiableList(entries);
     }
 
     static StagedImport stageArchive(Path requestedZip, Path driversRoot, String nonce) throws HelperException {
@@ -873,10 +819,6 @@ public final class DriverHelper {
         return false;
     }
 
-    private static boolean isDisplayable(String name) {
-        return !name.isEmpty() && !".".equals(name) && !"..".equals(name) && !containsControl(name);
-    }
-
     private static boolean isArm64Elf(Path file) throws IOException {
         byte[] header = new byte[64];
         int count = 0;
@@ -891,14 +833,6 @@ public final class DriverHelper {
                 header[3] == 'F' && header[4] == 2 && header[5] == 1 && header[6] == 1 &&
                 u16(header, 16) == 3 && u16(header, 18) == 183 && u32(header, 20) == 1 &&
                 u16(header, 52) == 64;
-    }
-
-    private static Path realPath(Path path, String errorCode) throws HelperException {
-        try {
-            return path.toRealPath();
-        } catch (IOException | SecurityException error) {
-            throw new HelperException(errorCode, error);
-        }
     }
 
     private static void skipFully(RandomAccessFile file, int count) throws IOException, HelperException {
@@ -961,16 +895,6 @@ public final class DriverHelper {
             paths.sorted(Comparator.reverseOrder()).forEach(DriverHelper::deleteIfExists);
         } catch (IOException ignored) {
             // Best-effort cleanup is constrained to nonce-owned paths.
-        }
-    }
-
-    static final class PathEntry {
-        final String name;
-        final boolean directory;
-
-        PathEntry(String name, boolean directory) {
-            this.name = name;
-            this.directory = directory;
         }
     }
 

@@ -2,6 +2,8 @@
 
 本设计替换旧 ZIP 导入设计中 root DEX helper 的命名、产物和调用入口，并把在线驱动 ZIP 的网络下载从 shell `curl`/`wget` 迁入 helper。Release 元数据继续由 WebUI 平台桥接获取。
 
+> 改用系统文件选择器后，已移除目录浏览和 `list` 命令。当前 DEX 只保留 `stage` 和 `download`，下文关于 `list` 的内容记录当时的方案和性能对比。
+
 ## 目标
 
 - 将驱动导入和下载共用的 DEX helper 统一为一个包、一个顶层类和一个 DEX 文件。

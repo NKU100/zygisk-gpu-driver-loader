@@ -13,37 +13,6 @@ import kotlin.coroutines.startCoroutine
 
 class DriverRepositoryTest {
     @Test
-    fun parsesDirectoryProtocolWithUnicodeNames() {
-        val path = "/storage/emulated/0/Drivers"
-        val output = listOf(
-            "DRIVER_IMPORT_V1\tOK\tLIST",
-            "DIR\t${Base64.encode("转\u6362".encodeToByteArray())}",
-            "ZIP\t${Base64.encode("Turnip 25.2.zip".encodeToByteArray())}",
-        ).joinToString("\n")
-
-        val directory = DriverRepository.parseDirectoryProtocol(path, output)
-
-        assertEquals(path, directory.path)
-        assertEquals(
-            listOf(DriverPathEntry("转\u6362", true), DriverPathEntry("Turnip 25.2.zip", false)),
-            directory.entries,
-        )
-    }
-
-    @Test
-    fun rejectsMalformedOrTruncatedHelperOutput() {
-        for (output in listOf(
-            "",
-            "DRIVER_IMPORT_V2\tOK\tLIST\n",
-            "DRIVER_IMPORT_V1\tOK\tLIST\nZIP\t%%%\n",
-            "DRIVER_IMPORT_V1\tOK\tLIST\nDIR\t${Base64.encode("../escape".encodeToByteArray())}\n",
-            "DRIVER_IMPORT_V1\tOK\tLIST\nDIR\t${Base64.encode("folder".encodeToByteArray())}\textra",
-        )) {
-            assertFailsWith<DriverPathException> { DriverRepository.parseDirectoryProtocol("/storage/emulated/0", output) }
-        }
-    }
-
-    @Test
     fun parsesStageProtocolAndRejectsTruncatedRecords() {
         val meta = "{\"name\":\"Turnip\",\"libraryName\":\"libvk.so\",\"abi\":\"arm64-v8a\"}"
         val hash = "a".repeat(64)
@@ -70,33 +39,24 @@ class DriverRepositoryTest {
     }
 
     @Test
-    fun quotesHelperArgsContainingSpacesAndSingleQuotes() {
-        val path = "/storage/emulated/0/Driver O'Brien.zip"
-        var command = ""
+    fun stageQuotesTheCachePathAndKeepsTheDisplayNameOutOfShellCommands() {
+        val path = "/cache/Driver O'Brien.zip"
+        val commands = mutableListOf<String>()
         runSuspend {
-            DriverRepository.listZipDirectory(path) {
-                command = it
-                io.github.nku100.webui.platform.ShellResult(0, "DRIVER_IMPORT_V1\tOK\tLIST\n", "")
+            DriverRepository.importDriverZip(path, "source name.zip", 1L) { command ->
+                commands += command
+                io.github.nku100.webui.platform.ShellResult(if ("DriverHelper" in command) 1 else 0, "", "")
             }
         }
-
-        assertContains(command, "'/storage/emulated/0/Driver O'\\''Brien.zip'")
+        assertContains(commands.single { "DriverHelper" in it }, "'/cache/Driver O'\\''Brien.zip'")
+        assertTrue(commands.none { "source name.zip" in it })
     }
 
     @Test
-    fun listAndStagePreferDalvikvm64WithAppProcessFallback() {
-        var listCommand = ""
-        runSuspend {
-            DriverRepository.listZipDirectory("/storage/emulated/0/Download") {
-                listCommand = it
-                io.github.nku100.webui.platform.ShellResult(0, "DRIVER_IMPORT_V1\tOK\tLIST\n", "")
-            }
-        }
-        assertHelperLaunch(listCommand, "list")
-
+    fun stagePrefersDalvikvm64WithAppProcessFallback() {
         var stageCommand = ""
         runSuspend {
-            DriverRepository.importDriverZip("/storage/emulated/0/Turnip.zip", 1L) { command ->
+            DriverRepository.importDriverZip("/cache/temp.zip", "Turnip.zip", 1L) { command ->
                 if (command.contains("DriverHelper")) {
                     stageCommand = command
                     io.github.nku100.webui.platform.ShellResult(-1, "", "timeout")
@@ -112,7 +72,7 @@ class DriverRepositoryTest {
     fun timedOutHelperRemovesOnlyNonceOwnedTemporaryFiles() {
         val commands = mutableListOf<String>()
         runSuspend {
-            DriverRepository.importDriverZip("/storage/emulated/0/Turnip.zip", 1L) { command ->
+            DriverRepository.importDriverZip("/cache/temp.zip", "Turnip.zip", 1L) { command ->
                 commands += command
                 if (command.contains("DriverHelper")) {
                     io.github.nku100.webui.platform.ShellResult(-1, "", "timeout")
