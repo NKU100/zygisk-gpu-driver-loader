@@ -6,7 +6,7 @@ import io.github.nku100.webui.data.ReleaseHistory
 import io.github.nku100.webui.data.ReleasePage
 import io.github.nku100.webui.data.ReleaseSlice
 import io.github.nku100.webui.data.ReleaseStorage
-import io.github.nku100.webui.data.StarCount
+import io.github.nku100.webui.data.RepositoryMetadata
 import io.github.nku100.webui.platform.HttpTextResponse
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
@@ -24,11 +24,11 @@ import kotlin.test.assertTrue
 class ReleaseCatalogTest {
     private val repo = "test/drivers"
     private var now = 100_000_000L
-    private val stars = HttpTextResponse(200, """{"stargazers_count":99}""")
+    private val stars = HttpTextResponse(200, """{"stargazers_count":99,"description":"  Adreno drivers  "}""")
 
     internal class Store : ReleaseStorage {
         val removed = mutableListOf<String>()
-        var snapshot = CacheSnapshot(revision = "original", starRevision = "initial")
+        var snapshot = CacheSnapshot(revision = "original", metadataRevision = "initial")
         val pages = mutableMapOf<String, ReleasePage>()
         var reject = false
         var reads = 0
@@ -47,15 +47,15 @@ class ReleaseCatalogTest {
             pages[part.key] = page
         }
 
-        override suspend fun publishStars(repo: String, old: CacheSnapshot, stars: StarCount): String {
-            snapshot = snapshot.copy(stars = stars, starRevision = "star")
+        override suspend fun publishMetadata(repo: String, old: CacheSnapshot, metadata: RepositoryMetadata): String {
+            snapshot = snapshot.copy(metadata = metadata, metadataRevision = "star")
             return "star"
         }
 
         override suspend fun remove(repo: String) {
             removed += repo
             pages.clear()
-            snapshot = CacheSnapshot(revision = "new", starRevision = "initial")
+            snapshot = CacheSnapshot(revision = "new", metadataRevision = "initial")
         }
     }
 
@@ -65,6 +65,50 @@ class ReleaseCatalogTest {
         return HttpTextResponse(200, body, link = next?.let {
             """<https://api.github.com/repos/$repo/releases?page=$it>; rel="next""""
         })
+    }
+
+    @Test
+    fun oldStarOnlyCacheIsRefreshedOnceAndKeepsTheLastKnownCountWhenOffline() = runTest {
+        val storage = Store()
+        storage.snapshot = storage.snapshot.copy(metadata = RepositoryMetadata(42, now))
+        var calls = 0
+        val client = ReleaseCatalog(this, storage, GitHubApi { url, _, _ ->
+            if ("releases?" in url) page(1)
+            else if (++calls == 1) HttpTextResponse(502, "")
+            else HttpTextResponse(200, """{"stargazers_count":0,"description":null}""")
+        }) { now }
+        client.visible(listOf(repo)).joinAll()
+        assertEquals(42, client.states.value.getValue(repo).stars)
+        client.leave()
+        client.visible(listOf(repo)).joinAll()
+        assertEquals(0, client.states.value.getValue(repo).stars)
+        client.leave()
+        client.visible(listOf(repo)).joinAll()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun clearingTheDescriptionUpdatesBothClientsAndDoesNotTriggerRepeatedRequests() = runTest {
+        val storage = Store()
+        var calls = 0
+        val api = GitHubApi { url, _, _ ->
+            if ("releases?" in url) page(1)
+            else if (++calls == 1) stars
+            else HttpTextResponse(200, """{"stargazers_count":101,"description":null}""")
+        }
+        suspend fun open(): ReleaseState {
+            val client = ReleaseCatalog(this, storage, api) { now }
+            client.visible(listOf(repo)).joinAll()
+            return client.states.value.getValue(repo)
+        }
+        assertEquals("Adreno drivers", open().description)
+        now += 24 * 3_600_000L - 1
+        assertEquals("Adreno drivers", open().description)
+        assertEquals(1, calls)
+        now++
+        assertEquals("", open().description)
+        assertEquals(101, open().stars)
+        assertEquals(2, calls)
     }
 
     @Test
@@ -102,6 +146,7 @@ class ReleaseCatalogTest {
         assertEquals(1, storage.reads)
         assertEquals(1, metadata)
         assertEquals(99, other.states.value.getValue(repo).stars)
+        assertEquals("Adreno drivers", other.states.value.getValue(repo).description)
         now += 3_600_000
         other.visible(listOf(repo)).joinAll()
         assertEquals(2, metadata)

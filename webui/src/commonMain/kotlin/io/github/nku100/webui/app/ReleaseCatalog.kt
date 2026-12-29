@@ -11,7 +11,6 @@ import io.github.nku100.webui.data.ReleaseCache
 import io.github.nku100.webui.data.ReleaseRef
 import io.github.nku100.webui.data.ReleaseSlice
 import io.github.nku100.webui.data.ReleaseStorage
-import io.github.nku100.webui.data.StarCount
 import io.github.nku100.webui.data.cacheToken
 import io.github.nku100.webui.data.rateLimit
 import io.github.nku100.webui.platform.PlatformBridge
@@ -31,6 +30,7 @@ internal data class CatalogProblem(val limit: RateLimit? = null)
 internal data class ReleaseState(
     val latest: ReleaseRef? = null,
     val stars: Int? = null,
+    val description: String = "",
     val items: List<DriverRelease> = emptyList(),
     val loading: Boolean = true,
     val refreshing: Boolean = false,
@@ -88,7 +88,7 @@ internal class ReleaseCatalog(
         switchTo("")
         val visible = names.map(::entry).filter { visited.add(it.key) }
         val requests = visible.map { it.loadFirst() }
-        return requests + visible.map { it.loadStars() }
+        return requests + visible.map { it.loadMetadata() }
     }
 
     fun enter(repo: String, resume: Boolean = false): Job {
@@ -152,7 +152,7 @@ internal class ReleaseCatalog(
         private var opened = false
         private val pages = mutableMapOf<String, List<DriverRelease>>()
         private var first: Job? = null
-        private var stars: Job? = null
+        private var metadataJob: Job? = null
         private var append: Job? = null
         private var state = ReleaseState()
         private var paused = false
@@ -160,7 +160,7 @@ internal class ReleaseCatalog(
 
         fun cancel() {
             first?.cancel()
-            stars?.cancel()
+            metadataJob?.cancel()
             append?.cancel()
         }
 
@@ -179,7 +179,8 @@ internal class ReleaseCatalog(
             val step = nextStep(next)
             state = next.copy(
                 latest = snapshot.history.latest,
-                stars = snapshot.stars?.count,
+                stars = snapshot.metadata?.stars,
+                description = snapshot.metadata?.description.orEmpty(),
                 items = visible,
                 hasRecords = parts.any { it.refs.isNotEmpty() },
                 hasMore = step != null || next.appendFailure != null,
@@ -254,24 +255,25 @@ internal class ReleaseCatalog(
             }.also { first = it }
         }
 
-        fun loadStars(): Job {
-            stars?.takeIf { it.isActive }?.let { return it }
+        fun loadMetadata(): Job {
+            metadataJob?.takeIf { it.isActive }?.let { return it }
             return scope.launch {
                 first?.join()
-                if (snapshot.stars?.let { fresh(it.checkedAt, 24 * HOUR) } == true) return@launch
-                val count = optional { request { api.stars(repo) } }
+                val cached = snapshot.metadata
+                if (cached?.description != null && fresh(cached.checkedAt, 24 * HOUR)) return@launch
+                val result = optional { request { api.metadata(repo) } }
                 currentCoroutineContext().ensureActive()
-                if (count == null) {
+                if (result == null) {
                     cooldown()?.let { notify(key, CatalogProblem(it)) }
                     return@launch
                 }
-                val data = StarCount(count, now())
-                val revision = optional { storage.publishStars(repo, snapshot, data) }
+                val data = result.copy(checkedAt = now())
+                val revision = optional { storage.publishMetadata(repo, snapshot, data) }
                 currentCoroutineContext().ensureActive()
-                snapshot = if (revision != null) snapshot.copy(stars = data, starRevision = revision)
-                    else snapshot.copy(stars = data.copy(checkedAt = 0))
+                snapshot = if (revision != null) snapshot.copy(metadata = data, metadataRevision = revision)
+                    else snapshot.copy(metadata = result)
                 show()
-            }.also { stars = it }
+            }.also { metadataJob = it }
         }
 
         // Page boundaries are API boundaries. Cached rows beyond an unverified

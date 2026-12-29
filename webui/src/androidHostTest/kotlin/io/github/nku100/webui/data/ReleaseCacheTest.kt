@@ -49,6 +49,20 @@ class ReleaseCacheTest {
     }
 
     @Test
+    fun starOnlyFilesKeepTheirCountUntilDescriptionIsFetched() = scenario {
+        val disk = cache()
+        val snapshot = disk.open(repo)
+        val index = base.walk().single { it.name == "stars" }
+        index.appendText("""{"count":77,"checkedAt":234}""")
+        val old = disk.open(repo)
+        assertEquals(RepositoryMetadata(77, 234), old.metadata)
+        assertEquals(snapshot.metadataRevision, old.metadataRevision)
+        val refreshed = RepositoryMetadata(78, 235, "GPU 驱动")
+        disk.publishMetadata(repo, old, refreshed)
+        assertEquals(refreshed, cache().open(repo).metadata)
+    }
+
+    @Test
     fun twoClientsShareImmutablePagesAndStarsWithIndependentRevisions() = scenario {
         val apk = cache()
         val web = cache()
@@ -57,14 +71,14 @@ class ReleaseCacheTest {
         val part = page.slice(cacheToken(), 1, 42)
         val history = original.history.merge(part)
         apk.publish(repo, original, history, part, page)
-        web.publishStars(repo, original, StarCount(123, 57))
+        web.publishMetadata(repo, original, RepositoryMetadata(123, 57))
         val current = web.open(repo)
-        assertEquals(StarCount(123, 57), current.stars)
+        assertEquals(RepositoryMetadata(123, 57), current.metadata)
         assertEquals(history, current.history)
         assertEquals(page, web.read(repo, part))
         val stale = part.copy(key = cacheToken())
         assertFailsWith<CacheConflict> { web.publish(repo, original, original.history.merge(stale), stale, page) }
-        assertFailsWith<CacheConflict> { apk.publishStars(repo, original, StarCount(0, 1)) }
+        assertFailsWith<CacheConflict> { apk.publishMetadata(repo, original, RepositoryMetadata(0, 1)) }
         assertEquals(current, apk.open(repo))
         assertTrue(base.walk().none { it.name.endsWith(".tmp") })
     }
@@ -77,7 +91,7 @@ class ReleaseCacheTest {
         assertNotEquals(first.revision, next.revision)
         val part = page.slice(cacheToken(), 1, 42)
         assertFailsWith<CacheConflict> { cache().publish(repo, first, first.history.merge(part), part, page) }
-        assertFailsWith<CacheConflict> { cache().publishStars(repo, first, StarCount(2, 5)) }
+        assertFailsWith<CacheConflict> { cache().publishMetadata(repo, first, RepositoryMetadata(2, 5)) }
         assertEquals(next, cache().open(repo))
         assertFails { cache().remove("owner/..") }
     }

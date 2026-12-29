@@ -5,18 +5,24 @@ import io.github.nku100.webui.platform.PlatformBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.random.Random
 
 @Serializable
-internal data class StarCount(val count: Int, val checkedAt: Long)
+internal data class RepositoryMetadata(
+    @SerialName("count") val stars: Int,
+    val checkedAt: Long = 0,
+    // Older star-only caches have no description. An empty string means GitHub confirmed none.
+    val description: String? = null,
+)
 
 internal data class CacheSnapshot(
     val history: ReleaseHistory = ReleaseHistory(),
-    val stars: StarCount? = null,
+    val metadata: RepositoryMetadata? = null,
     val revision: String = "",
-    val starRevision: String = "",
+    val metadataRevision: String = "",
 )
 
 internal class CacheConflict : IllegalStateException("Cache revision changed")
@@ -27,7 +33,7 @@ internal interface ReleaseStorage {
     suspend fun open(repo: String): CacheSnapshot
     suspend fun read(repo: String, part: ReleaseSlice): ReleasePage
     suspend fun publish(repo: String, old: CacheSnapshot, history: ReleaseHistory, part: ReleaseSlice, page: ReleasePage)
-    suspend fun publishStars(repo: String, old: CacheSnapshot, stars: StarCount): String
+    suspend fun publishMetadata(repo: String, old: CacheSnapshot, metadata: RepositoryMetadata): String
     suspend fun remove(repo: String)
 }
 
@@ -74,17 +80,17 @@ internal class ReleaseCache(
             done
         """.trimIndent())
         val versions = files.read("$dir/versions")
-        val stars = files.read("$dir/stars")
+        val metadata = files.read("$dir/stars")
         return withContext(Dispatchers.Default) {
             CacheSnapshot(
                 history = runCatching {
                     Json.decodeFromString<ReleaseHistory>(versions.substringAfter('\n')).also { it.validate() }
                 }.getOrDefault(ReleaseHistory()),
-                stars = runCatching {
-                    Json.decodeFromString<StarCount>(stars.substringAfter('\n')).takeIf { it.count >= 0 }
+                metadata = runCatching {
+                    Json.decodeFromString<RepositoryMetadata>(metadata.substringAfter('\n')).takeIf { it.stars >= 0 }
                 }.getOrNull(),
                 revision = versions.substringBefore('\n'),
-                starRevision = stars.substringBefore('\n'),
+                metadataRevision = metadata.substringBefore('\n'),
             )
         }
     }
@@ -126,9 +132,9 @@ internal class ReleaseCache(
         replace(repo, "versions", old.revision, part.key, index, payload, obsolete)
     }
 
-    override suspend fun publishStars(repo: String, old: CacheSnapshot, stars: StarCount): String {
+    override suspend fun publishMetadata(repo: String, old: CacheSnapshot, metadata: RepositoryMetadata): String {
         val key = cacheToken()
-        replace(repo, "stars", old.starRevision, key, Json.encodeToString(stars))
+        replace(repo, "stars", old.metadataRevision, key, Json.encodeToString(metadata))
         return key
     }
 

@@ -5,6 +5,7 @@ import io.github.nku100.webui.platform.PlatformBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -40,11 +41,16 @@ internal class GitHubApi(
         }
     }
 
-    suspend fun stars(repository: String): Int {
+    suspend fun metadata(repository: String): RepositoryMetadata {
         val repo = requireNotNull(DriverSources.normalize(repository))
         val result = request("https://api.github.com/repos/$repo", 1024L * 1024)
-        return Json.parseToJsonElement(result.text).jsonObject.getValue("stargazers_count").jsonPrimitive.int
-            .also { check(it >= 0) }
+        val fields = Json.parseToJsonElement(result.text).jsonObject
+        val stars = fields.getValue("stargazers_count").jsonPrimitive.int
+        check(stars >= 0)
+        return RepositoryMetadata(
+            stars = stars,
+            description = fields["description"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
+        )
     }
 
     private suspend fun request(url: String, maxBytes: Long): HttpTextResponse {
