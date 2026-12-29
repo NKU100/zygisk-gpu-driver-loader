@@ -60,6 +60,7 @@ actual object PlatformBridge {
                 connectTimeout = timeoutMillis.coerceIn(1L, 15_000L).toInt()
                 readTimeout = timeoutMillis.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
                 instanceFollowRedirects = true
+                useCaches = false
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "GPU-Driver-Loader")
             }
@@ -68,18 +69,24 @@ actual object PlatformBridge {
         }
         try {
             val status = connection.responseCode
+            val response = HttpTextResponse(
+                statusCode = status,
+                text = "",
+                link = connection.getHeaderField("Link"),
+                remaining = connection.getHeaderField("X-RateLimit-Remaining")?.toIntOrNull(),
+                resetSeconds = connection.getHeaderField("X-RateLimit-Reset")?.toLongOrNull(),
+                retryAfter = connection.getHeaderField("Retry-After")?.toLongOrNull(),
+            )
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val limit = if (status in 200..299) maxBytes else ERROR_BODY_LIMIT_BYTES
             if (stream == null) {
-                return@withContext HttpTextResponse(
-                    statusCode = status,
-                    text = "",
+                return@withContext response.copy(
                     error = if (status in 200..299) "Response body unavailable" else null,
                 )
             }
             val body = stream.use { readBounded(it, limit) }
-                ?: return@withContext HttpTextResponse(status, "", "Response exceeds size limit")
-            HttpTextResponse(status, body.decodeToString(), null)
+                ?: return@withContext response.copy(error = "Response exceeds size limit")
+            response.copy(text = body.decodeToString())
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {

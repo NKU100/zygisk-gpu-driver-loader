@@ -65,13 +65,13 @@ class DriverSourcesTest {
     @Test
     fun releaseParserShowsOnlyValidAndroidZipAssetsAndSkipsDrafts() {
         val json = """[
-          {"tag_name":"v1","name":"Release one","draft":false,"prerelease":false,"published_at":"2026-10-01T00:00:00Z","body":"notes","assets":[
+          {"id":1,"tag_name":"v1","name":"Release one","draft":false,"prerelease":false,"published_at":"2026-10-01T00:00:00Z","body":"notes","assets":[
             {"name":"Turnip.zip","size":123,"browser_download_url":"https://github.com/owner/repo/releases/download/v1/Turnip.zip"},
             {"name":"Turnip-Wayland.zip","size":123,"browser_download_url":"https://github.com/owner/repo/releases/download/v1/Turnip-Wayland.zip"},
             {"name":"wrong.zip","size":123,"browser_download_url":"https://example.com/wrong.zip"},
             {"name":"large.zip","size":536870913,"browser_download_url":"https://github.com/owner/repo/releases/download/v1/large.zip"}
           ]},
-          {"tag_name":"draft","draft":true,"assets":[]}
+          {"id":3,"tag_name":"draft","draft":true,"assets":[]}
         ]"""
 
         val releases = DriverSources.parseReleases("owner/repo", json)
@@ -85,7 +85,7 @@ class DriverSourcesTest {
     @Test
     fun fetchReleasesUsesBoundedDirectRequestAndParsesPayload() = runTest {
         val json = """[
-          {"tag_name":"v2","name":"Release two","draft":false,"prerelease":false,"published_at":"2026-10-02T00:00:00Z","body":"notes","assets":[
+          {"id":2,"tag_name":"v2","name":"Release two","draft":false,"prerelease":false,"published_at":"2026-10-02T00:00:00Z","body":"notes","assets":[
             {"name":"Driver.zip","size":456,"browser_download_url":"https://github.com/owner/repo/releases/download/v2/Driver.zip"}
           ]}
         ]"""
@@ -100,8 +100,8 @@ class DriverSourcesTest {
             HttpTextResponse(200, json)
         }
 
-        assertEquals("https://api.github.com/repos/owner/repo/releases?per_page=30", requestedUrl)
-        assertEquals(5L * 1024 * 1024, requestedMaxBytes)
+        assertEquals("https://api.github.com/repos/owner/repo/releases?per_page=50", requestedUrl)
+        assertEquals(16L * 1024 * 1024, requestedMaxBytes)
         assertEquals(45_000L, requestedTimeout)
         assertEquals("v2", releases.single().tag)
         assertEquals(listOf("Driver.zip"), releases.single().assets.map { it.name })
