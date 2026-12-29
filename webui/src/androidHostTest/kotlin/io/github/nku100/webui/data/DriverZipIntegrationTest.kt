@@ -184,6 +184,54 @@ class DriverZipIntegrationTest {
     }
 
     @Test
+    fun refusesADirectoryInPlaceOfTheIndexBeforePublishing() = runBlocking {
+        sandbox {
+            check(index.mkdir())
+            val existing = File(index, "existing").apply { writeText("keep") }
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertEquals(listOf(index), root.listFiles()!!.toList())
+            assertEquals(listOf(existing), index.listFiles()!!.toList())
+            assertEquals("keep", existing.readText())
+            assertClean()
+        }
+    }
+
+    @Test
+    fun rejectsLinkedAndEmptyIndexesInsteadOfTreatingThemAsNew() = runBlocking {
+        sandbox {
+            val target = File(temp, "registry")
+            Files.createSymbolicLink(index.toPath(), target.toPath())
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertFalse(target.exists())
+            target.writeText("[]")
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertTrue(Files.isSymbolicLink(index.toPath()))
+            assertEquals("[]", target.readText())
+            Files.delete(index.toPath())
+            index.writeText("")
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertEquals("", index.readText())
+            assertEquals(listOf(index), root.listFiles()!!.toList())
+            assertClean()
+        }
+    }
+
+    @Test
+    fun rollsBackIfTheIndexBecomesADirectoryAfterTheInitialRead() = runBlocking {
+        sandbox {
+            intercept = { command ->
+                if ("mv " in command && ".stage-" in command) check(index.mkdir())
+                null
+            }
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertTrue(index.isDirectory)
+            assertTrue(index.listFiles()!!.isEmpty())
+            assertEquals(listOf(index), root.listFiles()!!.toList())
+            assertClean()
+        }
+    }
+
+    @Test
     fun lostStageMoveReplyDoesNotOrphanTheDriver() = runBlocking {
         sandbox {
             loseMoveReply { ".stage-" in it }
@@ -323,10 +371,14 @@ class DriverZipIntegrationTest {
             commands += command
             intercept(command) ?: run {
                 // Execute the production shell in a private sandbox without changing host file ownership.
-                val hostCommand = command
+                val mapped = command
                     .replace("/data/adb/${ModuleInfo.MODULE_ID}/drivers", root.absolutePath)
                     .replace("stat -c '%s' -- ", "wc -c < ")
                     .replace("chown 0:0", ":")
+                // macOS mv lacks Toybox's -T option.
+                val hostCommand = if (mapped.startsWith("mv -T ") && System.getProperty("os.name").orEmpty().startsWith("Mac")) {
+                    "test ! -d '${index.path}' && mv " + mapped.removePrefix("mv -T ")
+                } else mapped
                 val process = ProcessBuilder("/bin/sh", "-c", hostCommand).redirectErrorStream(true).start()
                 val output = process.inputStream.bufferedReader().use { it.readText() }
                 val exit = process.waitFor()

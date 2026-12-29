@@ -379,7 +379,7 @@ object DriverRepository {
             withContext(NonCancellable) {
                 val moved = moveStage()
                 try {
-                    checked("mv ${quote(prepared)} ${quote(indexPath)}", execute)
+                    replaceIndex(prepared, execute)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (failure: Exception) {
@@ -480,11 +480,20 @@ object DriverRepository {
     }
 
     internal suspend fun readIndex(execute: RootCommand = PlatformBridge::exec): List<DriverRecord> {
-        val result = checked("if [ -f ${quote(indexPath)} ]; then cat ${quote(indexPath)}; fi", execute)
-        if (result.stdout.isBlank()) return emptyList()
+        val path = quote(indexPath)
+        val result = checked(
+            "if [ -f $path ]; then test ! -L $path && cat $path; " +
+                "else test ! -e $path && test ! -L $path && printf '[]'; fi",
+            execute,
+        )
         return try { json.decodeFromString(result.stdout) } catch (_: Exception) {
             throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
         }
+    }
+
+    private suspend fun replaceIndex(prepared: String, execute: RootCommand) {
+        // A directory appearing after readIndex must not turn the rename into a move inside it.
+        checked("mv -T ${quote(prepared)} ${quote(indexPath)}", execute)
     }
 
     internal suspend fun listStored(execute: RootCommand = PlatformBridge::exec): List<DriverInfo> = readIndex(execute).filter { record ->
@@ -538,7 +547,7 @@ object DriverRepository {
                 try {
                     checked("mv ${quote(directory)} ${quote(trash)}", execute)
                     try {
-                        checked("mv ${quote(preparedIndex)} ${quote(indexPath)}", execute)
+                        replaceIndex(preparedIndex, execute)
                     } catch (e: Exception) {
                         execute("mv ${quote(trash)} ${quote(directory)}")
                         throw e

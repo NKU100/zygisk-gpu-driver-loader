@@ -537,7 +537,9 @@ private class InMemoryRootShell {
         fun ok(stdout: String = "") = ShellResult(0, stdout, "")
         fun failed() = ShellResult(1, "", "missing or occupied")
         return when {
-            command.startsWith("if [ -f ") -> ok(files[args.first()]?.decodeToString().orEmpty())
+            command.startsWith("if [ -f ") -> ok(
+                files[args.first()]?.decodeToString() ?: if (args.first() == indexPath) "[]" else "",
+            )
             command.contains(" && cat ") -> files[args.first()]?.decodeToString()?.let(::ok) ?: failed()
             command.startsWith("mkdir -p ") -> {
                 directories += args[0]
