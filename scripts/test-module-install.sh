@@ -54,14 +54,17 @@ fi
 API=31
 . "$TMPDIR/customize.sh"
 
-helper="$MODPATH/driver-helper.dex"
-if ! LC_ALL=C grep -aFq 'Lio/github/nku100/gpudriver/DriverHelper;' "$helper"; then
-    printf 'Missing DriverHelper entry point in installed DEX\n' >&2
+if unzip -Z1 "$ZIPFILE" | grep -Eq '\.dex(\.sha256)?$'; then
+    printf 'Unexpected standalone DEX in module ZIP\n' >&2
     exit 1
 fi
-if LC_ALL=C grep -aFq 'Lkotlin/' "$helper"; then
-    printf 'The standalone Java helper must not bundle the Kotlin runtime\n' >&2
+if [ ! -s "$MODPATH/download-driver.sh" ] || grep -q '@MODULE_ID@' "$MODPATH/download-driver.sh"; then
+    printf 'Missing or unconfigured download worker\n' >&2
     exit 1
+fi
+sh -n "$MODPATH/download-driver.sh"
+if [ "$test_arch:$test_has32bit" = arm64:false ]; then
+    bash "$(dirname "$0")/test-driver-download.sh" "$MODPATH/download-driver.sh"
 fi
 
 for library in $expected_libraries; do

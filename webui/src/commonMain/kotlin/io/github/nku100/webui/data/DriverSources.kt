@@ -156,10 +156,18 @@ object DriverSources {
     fun isTrustedDownloadUrl(repository: String, url: String): Boolean =
         normalize(repository)?.let { isDownloadUrl(it, url) } == true
 
+    private val releaseSegment = Regex("""[a-zA-Z0-9_~.!$&'()*+,;=:@%-]+""")
+    private val malformedEscape = Regex("%(?![0-9a-fA-F]{2})")
+
     private fun isDownloadUrl(repository: String, url: String): Boolean {
         val prefix = "https://github.com/$repository/releases/download/"
-        return url.startsWith(prefix, ignoreCase = true) &&
-            url.length > prefix.length && '?' !in url && '#' !in url && '\u0000' !in url && '\\' !in url
+        if (!url.startsWith("https://github.com/") || !url.startsWith(prefix, ignoreCase = true)) return false
+        val segments = url.substring(prefix.length).split('/')
+        return segments.size >= 2 && segments.all { segment ->
+            val decodedDots = segment.replace("%2e", ".", ignoreCase = true)
+            decodedDots != "." && decodedDots != ".." &&
+                releaseSegment.matches(segment) && !malformedEscape.containsMatchIn(segment)
+        }
     }
 
     private fun deduplicate(values: List<String>): List<String> {

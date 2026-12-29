@@ -2,9 +2,6 @@ package io.github.nku100.webui.data
 
 import io.github.nku100.webui.platform.ShellResult
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import java.io.File
@@ -21,7 +18,7 @@ class DriverStageIoAndroidTest {
         withSandbox { cache, source, stage, execute ->
             val bytes = ByteArray(100_003) { (it * 31).toByte() }
             source.writeBytes(bytes)
-            withAndroidDriverStageIo(cache, source.path, stage.path, false, execute) { io ->
+            withAndroidDriverStageIo(cache, source.path, stage.path, execute) { io ->
                 assertEquals(bytes.size.toLong(), io.size)
                 assertContentEquals(bytes.copyOfRange(65_531, 65_531 + 4_472), io.read(65_531, 4_472))
                 assertFailsWith<DriverStoreException> { io.read(bytes.size.toLong() - 1, 2) }
@@ -41,13 +38,13 @@ class DriverStageIoAndroidTest {
             deflater.end()
             val zipData = compressed.copyOf(length)
             source.writeBytes(zipData)
-            withAndroidDriverStageIo(cache, source.path, stage.path, false, execute) { io ->
+            withAndroidDriverStageIo(cache, source.path, stage.path, execute) { io ->
                 val chunks = mutableListOf<ByteArray>()
                 io.inflate(0, zipData.size.toLong()) { chunks += it }
                 assertContentEquals(plain, chunks.fold(ByteArray(0)) { acc, part -> acc + part })
             }
             source.appendBytes(byteArrayOf(0x55))
-            withAndroidDriverStageIo(cache, source.path, stage.path, false, execute) { io ->
+            withAndroidDriverStageIo(cache, source.path, stage.path, execute) { io ->
                 assertFailsWith<DriverStoreException> {
                     io.inflate(0, (zipData.size + 1).toLong()) { }
                 }
@@ -60,7 +57,7 @@ class DriverStageIoAndroidTest {
         withSandbox { cache, source, stage, execute ->
             source.writeBytes(byteArrayOf(1))
             assertFailsWith<CancellationException> {
-                withAndroidDriverStageIo(cache, source.path, stage.path, false, execute) { io ->
+                withAndroidDriverStageIo(cache, source.path, stage.path, execute) { io ->
                     io.openFile("partial.so").useOutput { write(byteArrayOf(7)) }
                     throw CancellationException("test cancellation")
                 }
@@ -80,7 +77,7 @@ class DriverStageIoAndroidTest {
                 rootCalls += command
                 execute(command)
             }
-            withAndroidDriverStageIo(cache, source.path, stage.path, false, countedExecute) { io ->
+            withAndroidDriverStageIo(cache, source.path, stage.path, countedExecute) { io ->
                 io.openFile("meta.json").useOutput { write("metadata".encodeToByteArray()) }
                 io.openFile(quotedName).useOutput { write(byteArrayOf(4, 5, 6)) }
                 io.finish(listOf("meta.json", quotedName))
@@ -91,7 +88,7 @@ class DriverStageIoAndroidTest {
 
             File(stage, "meta.json").writeText("keep")
             assertFailsWith<DriverStoreException> {
-                withAndroidDriverStageIo(cache, source.path, stage.path, false, execute) { io ->
+                withAndroidDriverStageIo(cache, source.path, stage.path, execute) { io ->
                     io.openFile("meta.json").useOutput { write("replace".encodeToByteArray()) }
                     io.finish(listOf("meta.json"))
                 }
@@ -106,7 +103,7 @@ class DriverStageIoAndroidTest {
             source.writeBytes(byteArrayOf(1))
             val namedWithQuote = File(cache, "user's driver.zip")
             assertTrue(source.renameTo(namedWithQuote))
-            withAndroidDriverStageIo(cache, namedWithQuote.path, stage.path, false, execute) { io ->
+            withAndroidDriverStageIo(cache, namedWithQuote.path, stage.path, execute) { io ->
                 assertFailsWith<DriverStoreException> { io.openFile("../escape") }
                 assertFailsWith<DriverStoreException> { io.openFile("nested/file.so") }
             }
@@ -117,7 +114,7 @@ class DriverStageIoAndroidTest {
                 return@withSandbox
             }
             assertFailsWith<DriverStoreException> {
-                withAndroidDriverStageIo(cache, link.path, stage.path, false, execute) { }
+                withAndroidDriverStageIo(cache, link.path, stage.path, execute) { }
             }
         }
     }
@@ -127,7 +124,7 @@ class DriverStageIoAndroidTest {
         withSandbox { cache, source, stage, execute ->
             source.createNewFile()
             val error = assertFailsWith<DriverStoreException> {
-                withAndroidDriverStageIo(cache, source.path, stage.path, false, execute) { error("Unexpected import") }
+                withAndroidDriverStageIo(cache, source.path, stage.path, execute) { error("Unexpected import") }
             }
             assertEquals(DriverArchiveError.INVALID_ZIP, error.code)
             assertEquals(listOf(source.name), cache.list()!!.toList())
@@ -147,7 +144,7 @@ class DriverStageIoAndroidTest {
                     assertTrue(length < 128 * 1024, "copy command with '$fill' takes $length bytes")
                     ShellResult(0, "", "")
                 }
-                withAndroidDriverStageIo(cache, source.path, stage.path, false, capture) { io ->
+                withAndroidDriverStageIo(cache, source.path, stage.path, capture) { io ->
                     files.forEach { io.openFile(it).useOutput { write(byteArrayOf(1)) } }
                     io.finish(files)
                 }
@@ -157,63 +154,18 @@ class DriverStageIoAndroidTest {
     }
 
     @Test
-    fun copiesRootDownloadAsBinaryAndProtectsAnExistingDestination() = runBlocking {
-        withSandbox { cache, _, stage, execute ->
-            val download = File(stage, "driver ' (1).zip")
-            val payload = ByteArray(265_871) { it.toByte() }
-            download.writeBytes(payload)
-            val copy = copyRootDownload(download.path, cache, execute) { command, output ->
-                ProcessBuilder("sh", "-c", command).redirectOutput(output).start()
+    fun onlineImportReadsOnlyThePrivateSnapshotWithoutASecondRootCopy() = runBlocking {
+        withSandbox { cache, source, stage, _ ->
+            val content = byteArrayOf(1, -1, 12, 0, 3)
+            source.writeBytes(content)
+            val noRootRead: RootCommand = { error("Unexpected root read") }
+            withAndroidDriverStageIo(cache, source.path, stage.path, noRootRead) { io ->
+                assertContentEquals(content, io.read(0, content.size))
             }
-            assertContentEquals(payload, copy.readBytes())
+            val outside = File(stage, "foreign.zip").apply { writeBytes(content) }
             assertFailsWith<DriverStoreException> {
-                copyRootDownload(download.path, cache, execute) { _, _ -> error("destination exists") }
+                withAndroidDriverStageIo(cache, outside.path, stage.path, noRootRead) { error("outside cache") }
             }
-            assertContentEquals(payload, copy.readBytes())
-            assertContentEquals(payload, download.readBytes())
-        }
-    }
-
-    @Test
-    fun rejectsFailedTruncatedGrowingAndTimedOutRootCopies() = runBlocking {
-        withSandbox { cache, _, stage, execute ->
-            val download = File(stage, "driver.zip")
-            for (command in listOf("printf 1234; exit 1", "printf 123", "printf 12345", "exec sleep 15")) {
-                download.writeText("1234")
-                val error = assertFailsWith<DriverStoreException> {
-                    copyRootDownload(download.path, cache, execute, timeoutMillis = 250) { _, output ->
-                        ProcessBuilder("sh", "-c", command).redirectOutput(output).start()
-                    }
-                }
-                assertEquals(DriverArchiveError.TRANSFER_FAILED, error.code)
-                assertTrue(cache.list()!!.isEmpty())
-                assertEquals("1234", download.readText())
-            }
-            assertFailsWith<DriverStoreException> {
-                copyRootDownload(download.path, cache, execute) { command, output ->
-                    download.appendText("5")
-                    ProcessBuilder("sh", "-c", command).redirectOutput(output).start()
-                }
-            }
-            assertTrue(cache.list()!!.isEmpty())
-        }
-    }
-
-    @Test
-    fun cancelledRootCopyReapsChildAndRemovesOnlyItsOwnFile() = runBlocking {
-        withSandbox { cache, _, stage, execute ->
-            val download = File(stage, "driver.zip").apply { writeText("1234") }
-            val started = CompletableDeferred<Process>()
-            val job = launch {
-                copyRootDownload(download.path, cache, execute) { _, output ->
-                    ProcessBuilder("sleep", "15").redirectOutput(output).start().also { started.complete(it) }
-                }
-            }
-            val child = started.await()
-            job.cancelAndJoin()
-            assertTrue(!child.isAlive)
-            assertTrue(cache.list()!!.isEmpty())
-            assertEquals("1234", download.readText())
         }
     }
 

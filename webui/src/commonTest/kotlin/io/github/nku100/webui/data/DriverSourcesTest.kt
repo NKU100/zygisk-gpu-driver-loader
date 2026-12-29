@@ -11,6 +11,23 @@ import kotlin.test.assertTrue
 
 class DriverSourcesTest {
     @Test
+    fun downloadsRequireAnUnambiguousReleaseAssetPath() {
+        val repo = "owner/repo"
+        val base = "https://github.com/$repo/releases/download/"
+        assertTrue(DriverSources.isTrustedDownloadUrl(repo, base + "v1/Turnip%20Driver.zip"))
+        assertTrue(DriverSources.isTrustedDownloadUrl(repo, base + "branch/v1/Driver%2Btest.zip"))
+        for (path in listOf("v1", "/file.zip", "v1/../bad.zip", "v1/%2E./bad.zip", "v1/./bad.zip",
+            "v1//bad.zip", "v1/bad%.zip", "v1/a b.zip", "v1/bad\\path", "v1/file.zip?token=1",
+            "v1/file.zip#x", "v1/file\n.zip")) {
+            assertFalse(DriverSources.isTrustedDownloadUrl(repo, base + path), path)
+        }
+        for (url in listOf(base.replace("https:", "http:"), base.replace("github.com", "user@github.com"),
+            base.replace(repo, "another/repo"), base.replace("github.com", "github.com.example.org"))) {
+            assertFalse(DriverSources.isTrustedDownloadUrl(repo, url + "v1/Driver.zip"))
+        }
+    }
+
+    @Test
     fun normalizesGitHubRepositoryUrlsAndRejectsNonRepositoryPaths() {
         assertEquals("The412Banner/Banners-Turnip", DriverSources.normalize(" https://github.com/The412Banner/Banners-Turnip/releases/ "))
         assertEquals("OWNER/Repo", DriverSources.normalize("OWNER/Repo"))

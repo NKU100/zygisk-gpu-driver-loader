@@ -413,7 +413,7 @@ class DriverZipIntegrationTest {
             hash: String? = null,
             onProgress: (DriverImportProgress) -> Unit = {},
         ): DriverImportResult = DriverRepository.stageAndPublish("abc", time, execute, source) { dir ->
-            withAndroidDriverStageIo(cache, archive.path, dir, false, execute) {
+            withAndroidDriverStageIo(cache, archive.path, dir, execute) {
                 DriverStager.stage(it, dir.substringAfterLast('/'), hash, onProgress)
             }
         }

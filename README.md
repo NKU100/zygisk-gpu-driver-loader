@@ -18,7 +18,7 @@
 
 ## 安装与使用
 
-**升级顺序**　使用独立配置 APK 时，请先更新 APK，再升级模块。旧版 APK 依赖已移除的 ZIP 暂存命令，升级模块后将无法导入驱动。KernelSU 内嵌 WebUI 随模块更新。
+**升级顺序**　使用独立配置 APK 时，请先更新 APK，再升级模块。旧版 APK 依赖模块提供的下载或暂存命令，升级模块后可能无法下载或导入驱动。KernelSU 内嵌 WebUI 随模块更新。
 
 1. 从 [Releases](https://github.com/NKU100/zygisk-gpu-driver-loader/releases) 获取模块 ZIP，在 root 管理器中安装并重启设备。标记为 Pre-release 的版本属于测试构建。
 2. KernelSU 用户从模块页面打开 WebUI。Magisk 用户使用[自行构建的配置 APK](docs/development.md) `io.github.nku100.gpudriver`，并为配置应用授予 root 权限。

@@ -1,52 +1,11 @@
-import com.android.build.api.artifact.ScopedArtifact
-import com.android.build.api.variant.ScopedArtifacts
 import groovy.json.JsonBuilder
 import org.apache.commons.codec.binary.Hex
 import org.apache.tools.ant.filters.FixCrLfFilter
 import org.apache.tools.ant.filters.ReplaceTokens
-import org.gradle.api.file.ArchiveOperations
-import org.gradle.process.ExecOperations
 import java.security.MessageDigest
-import javax.inject.Inject
 
 plugins {
     alias(libs.plugins.agp.app)
-}
-
-dependencies {
-    testImplementation("junit:junit:4.13.2")
-}
-
-abstract class BuildDriverHelperDex @Inject constructor(
-    private val archives: ArchiveOperations,
-    private val exec: ExecOperations,
-) : DefaultTask() {
-    @get:Classpath abstract val classDirs: ListProperty<Directory>
-    @get:Classpath abstract val classJars: ListProperty<RegularFile>
-    @get:Classpath abstract val bootClasspath: ListProperty<RegularFile>
-    @get:Classpath abstract val d8Jar: RegularFileProperty
-    @get:Input abstract val minApi: Property<Int>
-    @get:OutputFile abstract val dexFile: RegularFileProperty
-
-    @TaskAction
-    fun buildDex() {
-        // APK DEX shards can include the Kotlin runtime even when this helper is pure Java.
-        val helper = "io/github/nku100/gpudriver/DriverHelper"
-        val trees = classDirs.get().map { it.asFileTree } + classJars.get().map { archives.zipTree(it) }
-        val classes = trees.flatMap { tree ->
-            tree.matching { include("$helper.class", "$helper\$*.class") }.files
-        }.sortedBy { it.name }
-        check(classes.any { it.name == "DriverHelper.class" }) { "Missing DriverHelper.class" }
-
-        exec.javaexec {
-            classpath(d8Jar)
-            mainClass.set("com.android.tools.r8.D8")
-            args("--release", "--min-api", minApi.get(), "--output", temporaryDir)
-            bootClasspath.get().forEach { args("--lib", it.asFile) }
-            args(classes)
-        }.assertNormalExitValue()
-        temporaryDir.resolve("classes.dex").copyTo(dexFile.get().asFile, overwrite = true)
-    }
 }
 
 // All git commands use Provider-based lazy evaluation (configuration-cache friendly).
@@ -135,23 +94,10 @@ androidComponents.onVariants { variant ->
     }
     val versionCode = commitCount
 
-    val sdk = androidComponents.sdkComponents
-    val buildTools = android.buildToolsVersion
-    val driverHelperDex = tasks.register<BuildDriverHelperDex>("buildDriverHelperDex$variantCapped") {
-        bootClasspath.set(sdk.bootClasspath)
-        d8Jar.set(sdk.sdkDirectory.map { it.file("build-tools/$buildTools/lib/d8.jar") })
-        minApi.set(minApiLevel)
-        dexFile.set(layout.buildDirectory.file("intermediates/driver-helper/$variantLowered/driver-helper.dex"))
-    }
-    variant.artifacts.forScope(ScopedArtifacts.Scope.PROJECT)
-        .use(driverHelperDex)
-        .toGet(ScopedArtifact.CLASSES, BuildDriverHelperDex::classJars, BuildDriverHelperDex::classDirs)
-
     val prepareModuleFilesTask = tasks.register<Sync>("prepareModuleFiles$variantCapped") {
         group = "module"
         dependsOn("assemble$variantCapped", ":webui:buildWebUI")
         into(moduleDir)
-        from(driverHelperDex.flatMap { it.dexFile })
         // Declare inputs so Gradle invalidates cache when values change
         inputs.property("moduleId", moduleId)
         inputs.property("moduleName", moduleName)
@@ -179,7 +125,7 @@ androidComponents.onVariants { variant ->
             rename { "linkernsbypass.txt" }
         }
         from(layout.projectDirectory.file("template")) {
-            exclude("module.prop", "customize.sh", "post-fs-data.sh", "service.sh")
+            exclude("module.prop", "customize.sh", "post-fs-data.sh", "service.sh", "download-driver.sh")
             filter<FixCrLfFilter>("eol" to FixCrLfFilter.CrLf.newInstance("lf"))
         }
         // Stable (tagged release): point to latest so older versions discover newer releases.
@@ -206,7 +152,7 @@ androidComponents.onVariants { variant ->
             filter { line -> line.takeUnless { it == "updateJson=" } }
         }
         from(layout.projectDirectory.file("template")) {
-            include("customize.sh", "post-fs-data.sh", "service.sh")
+            include("customize.sh", "post-fs-data.sh", "service.sh", "download-driver.sh")
             val tokens = mapOf(
                 "DEBUG" to if (buildTypeLowered == "debug") "true" else "false",
                 "SONAME" to moduleLibName,

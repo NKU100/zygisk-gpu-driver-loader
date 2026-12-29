@@ -9,7 +9,7 @@ Zygisk GPU Driver Loader built from the Zygisk Module WebUI Template, with a Com
 - **KernelSU**: KernelSU v3.3.2+ WebView renders packaged `webroot/` assets from the module ZIP.
 - **Magisk**: standalone Android APK (`webui-app`) provides the same UI through native Android and root-shell code.
 
-The KernelSU WebView path uses only raw `window.ksu` APIs: `exec`, `toast`, `enableEdgeToEdge`, `pm()` v1, `io()` v1, and `ksu://icon/`. It has no legacy API fallback, mock mode, browser preview, development-server workflow, or standalone host target.
+The KernelSU WebView path uses only raw `window.ksu` APIs: `exec`, `spawn` (online driver transfers), `toast`, `enableEdgeToEdge`, `pm()` v1, `io()` v1, and `ksu://icon/`. It has no legacy API fallback, mock mode, browser preview, development-server workflow, or standalone host target.
 
 ## Documentation Lifecycle
 
@@ -43,7 +43,7 @@ The KernelSU WebView path uses only raw `window.ksu` APIs: `exec`, `toast`, `ena
 Before editing, read this guide plus the relevant README, Gradle files, and scripts. If a module or Gradle task is unfamiliar, inspect `./gradlew projects` and `./gradlew tasks --all` instead of guessing names. Keep edits within the requested scope and preserve the driver importer's validation, root-owned storage, and failure recovery behavior.
 
 `commonTest` logic tests run on the Android host JVM with `:webui:testAndroidHostTest`.
-Driver archive validation and import behavior are covered there and in `module/src/test`; run the commands in `docs/development.md` when touching driver storage or packaging.
+Host tests cover archive validation and import behavior. The arm64 installation check also exercises the packaged download worker with a fake provider. Run the checks in `docs/development.md` when touching driver storage or packaging.
 
 ## Verification Workflow
 
@@ -101,7 +101,8 @@ Add platform-specific behavior by declaring the `expect` contract in `commonMain
 - `ModuleRepository` reads runtime metadata from `module.prop` and rewrites stable/beta `updateJson` URLs.
 - `LogRepository` lists and reads `/data/adb/<moduleId>/logs/YYYY-MM-DD[-N].log` pages, returning at most the last 1000 lines per page; parsing and filtering remain pure common code. Legacy `module.log` files are ignored.
 - `PackageActions` validates package names and builds quoted launch, force-stop, and restart commands.
-- `rememberDriverZipPicker` opens the system picker. `DriversController` starts the temporary copy only after accepting a selection and manages the shared import dialog, installed drivers, releases, and bindings. `DriverStager` validates ZIP structure and content in common code. Android uses `Inflater(true)` in private cache and WebView uses `DecompressionStream("deflate-raw")` with KernelSU I/O. `DriverRepository` rechecks staged files before publishing root-owned driver records. `driver-helper.dex` only handles HTTPS downloads.
+- `rememberDriverZipPicker` opens the system picker. `DriversController` starts the temporary copy only after accepting a selection and manages the shared import dialog, installed drivers, releases, and bindings. `DriverStager` validates ZIP structure and content in common code. Android uses `Inflater(true)` in private cache and WebView uses `DecompressionStream("deflate-raw")` with KernelSU I/O. `DriverRepository` rechecks staged files before publishing root-owned driver records.
+- Online ZIP transfers use Android's download service. The APK calls `DownloadManager`. WebUI starts `download-driver.sh` with `ksu.spawn` and signals cancellation by deleting a per-transfer marker. Only a completed, size-checked snapshot reaches `DriverStager`. Keep download cleanup scoped to the owning request and preserve other transfers during recovery.
 - Controllers apply optimistic config/channel updates, roll back on write failure, and report failures through toast.
 - `ModuleConfig` flows to native C++ via companion IPC (`OP_READ_CONFIG`); module metadata comes from `module.gradle.kts`.
 

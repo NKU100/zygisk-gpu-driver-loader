@@ -12,7 +12,7 @@ cd zygisk-gpu-driver-loader
 使用 JDK 21，配置 Android SDK（`ANDROID_HOME` 或本地 `local.properties`）。SDK、NDK 和构建工具版本以项目构建配置为准。
 
 ```sh
-# 原生模块、下载助手和生产 WebUI
+# 原生模块、系统下载脚本和生产 WebUI
 ./gradlew :module:zipRelease
 
 # 独立配置 APK，用于开发和本地安装
@@ -26,7 +26,7 @@ cd zygisk-gpu-driver-loader
 
 ARM64 原生构建直接使用固定在 `NKU100/libadrenotools` 的修改版子模块，不再在配置阶段对上游源码打补丁。驱动 namespace、VNDK mapper 链接与包内依赖预加载逻辑位于该 fork，更新子模块后需重新运行原生测试并核对设备加载结果。
 
-当前发布工作流上传模块 ZIP、更新元数据和更新日志，不包含独立配置 APK。模块不打包第三方 GPU 驱动。移除旧版暂存命令的版本需要在发布说明中提醒独立配置 APK 用户先更新 APK，再升级模块。
+当前发布工作流上传模块 ZIP、更新元数据和更新日志，不包含独立配置 APK。模块不打包第三方 GPU 驱动。发布说明需提醒使用旧版独立配置 APK 的用户先更新 APK，再升级模块。
 
 模块身份定义在 `module.gradle.kts`。模块版本由 Git 标签和提交计数生成；`v*` 标签触发正式发布工作流，普通主干构建生成 `ci` 预发布。具体触发条件见 `.github/workflows/`。
 
@@ -34,7 +34,7 @@ ARM64 原生构建直接使用固定在 `NKU100/libadrenotools` 的修改版子�
 
 ```sh
 sh scripts/test-native.sh
-./gradlew :module:testDebugUnitTest :webui:testAndroidHostTest
+./gradlew :webui:testAndroidHostTest
 ```
 
 浏览器预览和浏览器 UI 测试已移除。WebUI 交互请在真机 KernelSU WebView 和 AVD APK 上验证，相关步骤见“设备验收”。
@@ -50,7 +50,7 @@ sh scripts/test-module-install.sh /absolute/module.zip x64 true
 sh scripts/test-module-install.sh /absolute/module.zip riscv64 false
 ```
 
-最后一个参数表示系统是否支持 32 位应用。这些检查验证包内安装与校验脚本，不验证对应 ABI 的进程运行或 GPU 兼容性。
+最后一个参数表示系统是否支持 32 位应用。这些检查覆盖包内安装与校验脚本。`arm64 false` 还会用模拟下载服务检查打包后的下载脚本，覆盖取消、拒绝大小不符的 ZIP 和失败后重新清理。实际下载、ABI 运行情况和 GPU 兼容性需要在设备上验证。
 
 原始驱动 ZIP 集成测试需要显式提供本地文件：
 
@@ -61,7 +61,11 @@ GPU_DRIVER_TEST_ZIPS=/absolute/driver-one.zip:/absolute/driver-two.zip \
 
 未提供输入时，该集成测试会跳过。测试将原始 ZIP 交给生产代码暂存和发布，并用 JDK 的 `ZipFile` 独立核对导出文件。测试不会加载 GPU 驱动。
 
-本地和在线导入共用 `DriverStager`。共享代码检查 ZIP 目录、条目边界、CRC、ELF 与摘要。Android 在私有缓存中使用 `Inflater(true)` 解压，校验通过后一次复制到 root 暂存目录。WebUI 通过 KernelSU 的 `ksu.io()` 分块读写，使用 WebView 的 `DecompressionStream("deflate-raw")` 解压。发布前，`DriverRepository` 独立核对落盘内容，再更新索引。模块内的 `driver-helper.dex` 只负责下载。
+本地和在线导入共用 `DriverStager`。共享代码检查 ZIP 目录、条目边界、CRC、ELF 与摘要。Android 在私有缓存中使用 `Inflater(true)` 解压，校验通过后一次复制到 root 暂存目录。WebUI 通过 KernelSU 的 `ksu.io()` 分块读写，使用 WebView 的 `DecompressionStream("deflate-raw")` 解压。发布前，`DriverRepository` 独立核对落盘内容，再更新索引。
+
+仓库列表仍由 WebView 的 `fetch` 或 APK 的 `HttpURLConnection` 读取。在线 ZIP 使用 Android 系统下载服务。APK 通过 `DownloadManager` 提交请求，收到完成广播后按任务 ID 核对结果。WebUI 用 `ksu.spawn` 启动 `download-driver.sh`，以 shell 用户身份访问 `DownloadProvider`，按唯一任务名检查状态。系统确认完成后才复制到私有目录并核对大小。首个请求限定为对应 GitHub 仓库的 Release 地址，重定向和下载期间的缓存写入由系统负责。导入上限为 512 MiB。
+
+取消后界面可以立即重试。APK 删除任务 ID 和对应缓存。WebUI 删除任务的 `live` 标记，由脚本清理下载记录、ZIP 和断点文件。清理中断后，在下次启动时重新检查本模块的遗留任务。
 
 ## 设备验收
 
@@ -69,6 +73,7 @@ GPU_DRIVER_TEST_ZIPS=/absolute/driver-one.zip:/absolute/driver-two.zip \
 
 - 旧配置的驱动绑定、应用开关、备注和界面偏好保留。
 - 在 APK 和 KernelSU WebUI 中分别通过系统选择器取消、重选及导入 ZIP。核对原文件名和哈希，确认重复导入不会新增记录，异常 ZIP 不改变已有数据，各次操作结束后均无临时 ZIP 残留。
+- 在下载刚开始和正在写入时取消，立即重试同一个 ZIP。确认取消的任务不会发布驱动或关闭新弹窗，完成后下载记录、临时 ZIP 和隐藏的断点文件均已清理。中断进程后重开，确认只回收遗留任务。
 - 目标应用加载所选驱动，结合库映射、Vulkan 查询及实际渲染判断结果。
 - 切换系统驱动并重启应用后恢复系统库；未选中的应用不受影响。
 - 删除有绑定的驱动会重置所有相关绑定；失败时保留并报告实际完成的步骤。

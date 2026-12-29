@@ -5,7 +5,6 @@ import io.github.nku100.webui.platform.PlatformBridge
 import io.github.nku100.webui.platform.ShellResult
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -54,9 +53,6 @@ object DriverRepository {
     private val indexPath = "$root/index.json"
     private val idPattern = Regex("[0-9a-f]{64}:arm64-v8a:[0-9a-f]+")
     private val libraryPattern = Regex("[^/\\\\\u0000]+")
-    private const val HELPER_CLASS = "io.github.nku100.gpudriver.DriverHelper"
-    private const val HELPER_DEX = "driver-helper.dex"
-    private const val APP_PROCESS = "/system/bin/app_process"
     private const val FILE_CHECK_BATCH_SIZE = 8
 
     internal suspend fun importDriverZip(
@@ -79,71 +75,24 @@ object DriverRepository {
             !DriverSources.isTrustedDownloadUrl(asset.repository, asset.downloadUrl)) {
             return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
         }
-        val operationNonce = nonce()
-        val downloadPath = "$root/.download-$operationNonce.zip"
-        val partialPath = "$downloadPath.part"
-        val pidPath = "$root/.download-$operationNonce.pid"
-        val statusPath = "$root/.download-$operationNonce.status"
-        val execute: RootCommand = PlatformBridge::exec
-        var runnerPid = ""
-        var downloadStarted = false
-        var downloadFinished = false
-        try {
-            currentCoroutineContext().ensureActive()
-            val started = withContext(NonCancellable) {
-                execute(startDownloadCommand(asset, root, operationNonce, partialPath, downloadPath, pidPath, statusPath))
-                    .also { downloadStarted = it.errno == 0 }
+        val key = Random.nextBytes(16).toHexString()
+        return try {
+            withDriverDownload(asset, key) { path ->
+                currentCoroutineContext().ensureActive()
+                importDriverArchive(
+                    path, key, asset.sha256,
+                    DriverImportSource(
+                        kind = DriverImportSourceKind.ONLINE_RELEASE,
+                        repository = asset.repository,
+                        releaseTag = asset.releaseTag,
+                    ),
+                    onProgress,
+                )
             }
-            if (!downloadStarted) return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
-            runnerPid = started.stdout.trim().lineSequence().lastOrNull().orEmpty()
-            if (!runnerPid.matches(Regex("[0-9]+"))) {
-                return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
-            }
-            repeat(600) {
-                delay(500)
-                val poll = execute(downloadProgressCommand(partialPath, downloadPath, statusPath))
-                if (poll.errno != 0) return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
-                val fields = poll.stdout.trim().lines()
-                val status = fields.getOrNull(0).orEmpty().trim()
-                val bytes = fields.getOrNull(1)?.trim()?.toLongOrNull() ?: 0L
-                if (bytes !in 0..asset.sizeBytes) {
-                    return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
-                }
-                onProgress(DriverImportProgress(DriverImportPhase.DOWNLOADING, bytes, asset.sizeBytes))
-                when (status) {
-                    "DONE" -> {
-                        downloadFinished = true
-                        currentCoroutineContext().ensureActive()
-                        return importDriverArchive(
-                            downloadPath,
-                            operationNonce,
-                            asset.sha256,
-                            DriverImportSource(
-                                kind = DriverImportSourceKind.ONLINE_RELEASE,
-                                repository = asset.repository,
-                                releaseTag = asset.releaseTag,
-                            ),
-                            onProgress,
-                        )
-                    }
-                    "FAILED" -> {
-                        downloadFinished = true
-                        return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
-                    }
-                }
-            }
-            return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
-        } finally {
-            if (downloadStarted) withContext(NonCancellable) {
-                runCatching {
-                    val runner = runnerPid.ifEmpty { "0" }
-                    execute(cancelDownloadCommand(partialPath, downloadPath, pidPath, statusPath, runner, !downloadFinished))
-                }
-            }
+            DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
         }
     }
 
@@ -209,59 +158,6 @@ object DriverRepository {
         withContext(NonCancellable) {
             runCatching { execute("rm -rf ${quote(stage)}") }
         }
-    }
-
-    internal fun startDownloadCommand(
-        asset: DriverReleaseAsset,
-        driversRoot: String,
-        nonce: String,
-        partialPath: String,
-        downloadPath: String,
-        pidPath: String,
-        statusPath: String,
-    ): String {
-        val download = appProcessHelperCommand(
-            "download",
-            asset.downloadUrl,
-            driversRoot,
-            nonce,
-            asset.sizeBytes.toString(),
-        )
-        val runnerPath = "$pidPath.runner"
-        val available = listOf(partialPath, downloadPath, pidPath, runnerPath, statusPath)
-            .joinToString(" && ") { "test ! -e ${quote(it)} && test ! -L ${quote(it)}" }
-        return "mkdir -p ${quote(driversRoot)} && test ! -L ${quote(driversRoot)} && $available && { " +
-            "(child=; trap 'child=\${child:-\$!}; [ -z \"\$child\" ] || kill -TERM \"\$child\" 2>/dev/null; exit 143' TERM INT; " +
-            "$download & " +
-            "child=\$!; printf '%s' \"\$child\" > ${quote(pidPath)}; wait \"\$child\"; code=\$?; " +
-            "size=\$(wc -c < ${quote(downloadPath)} 2>/dev/null || echo 0); " +
-            "if [ \"\$code\" -eq 0 ] && [ \"\$size\" -eq ${asset.sizeBytes} ]; then printf DONE > ${quote(statusPath)}; " +
-            "else rm -f ${quote(partialPath)} ${quote(downloadPath)}; printf FAILED > ${quote(statusPath)}; fi) " +
-            ">/dev/null 2>&1 </dev/null & runner=\$!; printf '%s' \"\$runner\" > ${quote(runnerPath)}; printf '%s\n' \"\$runner\"; }"
-    }
-
-    private fun downloadProgressCommand(partialPath: String, downloadPath: String, statusPath: String): String =
-        "status=RUNNING; [ -f ${quote(statusPath)} ] && status=\$(cat ${quote(statusPath)}); " +
-            "size=0; if [ -f ${quote(downloadPath)} ]; then size=\$(wc -c < ${quote(downloadPath)}); " +
-            "elif [ -f ${quote(partialPath)} ]; then size=\$(wc -c < ${quote(partialPath)}); fi; " +
-            "printf '%s\n%s\n' \"\$status\" \"\$size\""
-
-    internal fun cancelDownloadCommand(
-        partialPath: String,
-        downloadPath: String,
-        pidPath: String,
-        statusPath: String,
-        runnerPid: String,
-        killProcesses: Boolean,
-    ): String {
-        val runnerPath = "$pidPath.runner"
-        return (if (killProcesses) {
-            "runner=${quote(runnerPid)}; [ -n \"\$runner\" ] && [ \"\$runner\" != 0 ] || runner=\$(cat ${quote(runnerPath)} 2>/dev/null); " +
-                "case \"\$runner\" in ''|0|*[!0-9]*) ;; *) kill -TERM \"\$runner\" 2>/dev/null || true ;; esac; " +
-                "child=; [ -f ${quote(pidPath)} ] && child=\$(cat ${quote(pidPath)}); " +
-                "case \"\$child\" in ''|0|*[!0-9]*) ;; *) kill -TERM \"\$child\" 2>/dev/null || true ;; esac; "
-        } else "") +
-            "rm -f ${quote(partialPath)} ${quote(downloadPath)} ${quote(pidPath)} ${quote(runnerPath)} ${quote(statusPath)}"
     }
 
     internal suspend fun publishStaged(
@@ -449,14 +345,6 @@ object DriverRepository {
         }.toByteArray()
     } catch (_: Exception) {
         byteArrayOf()
-    }
-
-    // Keep exec inside a subshell so the interactive libsu shell can still emit its exit marker.
-    private fun appProcessHelperCommand(vararg arguments: String): String {
-        val dexPath = ModuleInfo.MODULE_PROP_PATH.substringBeforeLast('/') + "/$HELPER_DEX"
-        val quotedArguments = arguments.joinToString(" ") { quote(it) }
-        return "( CLASSPATH=${quote(dexPath)} exec ${quote(APP_PROCESS)} " +
-            "${quote("/system/bin")} ${quote(HELPER_CLASS)} $quotedArguments )"
     }
 
     suspend fun listDrivers(): List<DriverInfo> = PlatformBridge.listDrivers()

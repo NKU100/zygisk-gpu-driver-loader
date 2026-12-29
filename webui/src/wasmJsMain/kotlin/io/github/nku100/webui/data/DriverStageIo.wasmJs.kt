@@ -17,8 +17,8 @@ internal actual typealias ArchiveSha256 = Sha256
     const file = bridge.io.File(path);
     const prefix = root + '/';
     const name = path.startsWith(prefix) ? path.slice(prefix.length) : '';
-    const pattern = downloaded ? /^\.download-[0-9a-f]{1,64}\.zip$/ : /^\.pick-[0-9a-f]{1,64}\.zip$/;
-    if (!name || name.includes('/') || !pattern.test(name) || !file.isFile() || file.isSymlink() ||
+    const pattern = downloaded ? /^\.transfer-[0-9a-f]{32}\/driver\.zip$/ : /^\.pick-[0-9a-f]{1,64}\.zip$/;
+    if (!pattern.test(name) || !file.isFile() || file.isSymlink() ||
         file.getCanonicalPath() !== path) return null;
     const raf = bridge.randomAccessFile || (bridge.randomAccessFile = bridge.io.RandomAccessFile());
     const id = raf.open(path, 'r');
@@ -167,7 +167,7 @@ internal actual suspend fun <T> withDriverStageIo(
         override suspend fun archiveSha256(): String {
             // The picker/download owns this closed file. Hash it in place, without a second
             // Base64 transfer of the whole archive over the synchronous KernelSU bridge.
-            val result = execute("sha256sum " + shellQuote(path))
+            val result = execute("sha256sum " + quoteDriverArgument(path))
             val hash = result.stdout.substringBefore(' ').lowercase()
             if (result.errno != 0 || !Regex("[0-9a-f]{64}").matches(hash)) {
                 throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
@@ -259,8 +259,8 @@ internal actual suspend fun <T> withDriverStageIo(
         override suspend fun finish(files: List<String>) {
             if (files.isEmpty() || files.toSet().size != files.size || files.toSet() != outputs.keys ||
                 outputs.values.any { !it.closed }) throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
-            val dir = shellQuote(stageDir)
-            val paths = files.joinToString(" ") { shellQuote("$stageDir/$it") }
+            val dir = quoteDriverArgument(stageDir)
+            val paths = files.joinToString(" ") { quoteDriverArgument("$stageDir/$it") }
             val command = "(chmod 0700 $dir && chown 0:0 $dir || exit 1; " +
                 "for f in $paths; do test -f \"\$f\" && test ! -L \"\$f\" && " +
                 "chmod 0644 \"\$f\" && chown 0:0 \"\$f\" || exit 1; done)"
@@ -331,4 +331,4 @@ private class StageOutput(private val id: String, private val current: InflatedC
     }
 }
 
-private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+internal fun quoteDriverArgument(value: String): String = "'" + value.replace("'", "'\\''") + "'"

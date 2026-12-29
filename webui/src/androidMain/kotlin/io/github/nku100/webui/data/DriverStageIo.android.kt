@@ -1,13 +1,10 @@
 package io.github.nku100.webui.data
 
 import io.github.nku100.webui.platform.PlatformBridge
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -36,14 +33,13 @@ internal actual suspend fun <T> withDriverStageIo(
 ): T {
     val cacheDir = PlatformBridge.appContext?.cacheDir
         ?: throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
-    return withAndroidDriverStageIo(cacheDir, path, stageDir, downloaded, execute, block)
+    return withAndroidDriverStageIo(cacheDir, path, stageDir, execute, block)
 }
 
 internal suspend fun <T> withAndroidDriverStageIo(
     cacheDir: File,
     path: String,
     stageDir: String,
-    downloaded: Boolean,
     execute: RootCommand,
     block: suspend (DriverStageIo) -> T,
 ): T {
@@ -61,7 +57,7 @@ internal suspend fun <T> withAndroidDriverStageIo(
             throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
         }
         try {
-            val source = if (downloaded) copyRootDownload(path, workDir, execute) else localSource(cacheDir, path)
+            val source = localSource(cacheDir, path)
             FileChannel.open(source.toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
                 val io = AndroidDriverStageIo(channel, workDir, stageDir, execute)
                 try {
@@ -91,53 +87,6 @@ private fun localSource(cacheDir: File, path: String): File {
     if (parent != cache && !parent.toPath().startsWith(cache.toPath())) storageFailure()
     if (FilesLink.isLink(file) || !file.isFile) storageFailure()
     return file
-}
-
-internal suspend fun copyRootDownload(
-    path: String,
-    workDir: File,
-    execute: RootCommand,
-    timeoutMillis: Long = 5 * 60_000L,
-    startCopy: (String, File) -> Process = { command, output ->
-        ProcessBuilder("su", "-c", command).redirectOutput(output).start()
-    },
-): File {
-    if (!path.startsWith('/') || path.any { it.isISOControl() }) storageFailure()
-    val quoted = shellQuote(path)
-    val stat = "test -f $quoted && test ! -L $quoted && stat -c '%s' -- $quoted"
-    val before = execute(stat)
-    if (before.errno != 0) storageFailure()
-    val size = before.stdout.trim().toLongOrNull() ?: storageFailure()
-    if (size !in 1..DriverSources.MAX_ARCHIVE_BYTES) invalidZip()
-    val output = File(workDir, "download.zip")
-    if (!output.createNewFile()) storageFailure()
-    try {
-        // Keep the ZIP binary. Bound the root read even if the file grows after stat.
-        val child = startCopy("head -c $size -- $quoted", output)
-        try {
-            withTimeoutOrNull(timeoutMillis) {
-                while (child.isAlive) {
-                    if (output.length() > size) throw IOException()
-                    delay(20)
-                }
-            } ?: throw IOException()
-            if (child.exitValue() != 0 || output.length() != size) throw IOException()
-        } finally {
-            if (child.isAlive) child.destroyForcibly().waitFor()
-            child.inputStream.close()
-            child.outputStream.close()
-            child.errorStream.close()
-        }
-        val after = execute(stat)
-        if (after.errno != 0 || after.stdout.trim().toLongOrNull() != size) throw IOException()
-        return output
-    } catch (error: CancellationException) {
-        output.delete()
-        throw error
-    } catch (_: Exception) {
-        output.delete()
-        throw DriverStoreException(DriverArchiveError.TRANSFER_FAILED)
-    }
 }
 
 private class AndroidDriverStageIo(
