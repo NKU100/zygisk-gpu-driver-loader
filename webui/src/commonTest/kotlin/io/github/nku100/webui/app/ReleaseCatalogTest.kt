@@ -1,0 +1,300 @@
+package io.github.nku100.webui.app
+
+import io.github.nku100.webui.data.CacheSnapshot
+import io.github.nku100.webui.data.GitHubApi
+import io.github.nku100.webui.data.ReleaseHistory
+import io.github.nku100.webui.data.ReleasePage
+import io.github.nku100.webui.data.ReleaseSlice
+import io.github.nku100.webui.data.ReleaseStorage
+import io.github.nku100.webui.data.StarCount
+import io.github.nku100.webui.platform.HttpTextResponse
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ReleaseCatalogTest {
+    private val repo = "test/drivers"
+    private var now = 100_000_000L
+    private val stars = HttpTextResponse(200, """{"stargazers_count":99}""")
+
+    private class Store : ReleaseStorage {
+        var snapshot = CacheSnapshot(revision = "original", starRevision = "initial")
+        val pages = mutableMapOf<String, ReleasePage>()
+        var reject = false
+        var reads = 0
+        override suspend fun open(repo: String) = snapshot
+
+        override suspend fun read(repo: String, part: ReleaseSlice): ReleasePage {
+            reads++
+            return pages.getValue(part.key)
+        }
+
+        override suspend fun publish(
+            repo: String, old: CacheSnapshot, history: ReleaseHistory, part: ReleaseSlice, page: ReleasePage,
+        ) {
+            check(!reject)
+            snapshot = snapshot.copy(history = history, revision = part.key)
+            pages[part.key] = page
+        }
+
+        override suspend fun publishStars(repo: String, old: CacheSnapshot, stars: StarCount): String {
+            snapshot = snapshot.copy(stars = stars, starRevision = "star")
+            return "star"
+        }
+
+        override suspend fun remove(repo: String) {
+            pages.clear()
+            snapshot = CacheSnapshot(revision = "new", starRevision = "initial")
+        }
+    }
+
+    private fun page(id: Int, next: Int? = null, asset: Boolean = true): HttpTextResponse {
+        val files = if (asset) """{"name":"d.zip","size":4,"browser_download_url":"https://github.com/$repo/releases/download/test/d.zip"}""" else ""
+        val body = """[{"id":$id,"tag_name":"v$id","assets":[$files]}]"""
+        return HttpTextResponse(200, body, link = next?.let {
+            """<https://api.github.com/repos/$repo/releases?page=$it>; rel="next""""
+        })
+    }
+
+    @Test
+    fun openingDuringFirstFetchSharesRequestAndExpiresStarsSeparately() = runTest {
+        val storage = Store()
+        val start = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        var metadata = 0
+        var starCalls = 0
+        val api = GitHubApi { url, _, _ ->
+            if ("releases?" in url) {
+                metadata++
+                start.complete(Unit)
+                gate.await()
+                page(metadata)
+            } else {
+                starCalls++
+                stars
+            }
+        }
+        val client = ReleaseCatalog(this, storage, api) { now }
+        val tasks = client.visible(listOf(repo, repo.uppercase()))
+        start.await()
+        val first = client.enter(repo)
+        gate.complete(Unit)
+        tasks.joinAll()
+        first.join()
+        assertEquals(1, metadata)
+        assertEquals(1, starCalls)
+        assertEquals("v1", client.states.value.getValue(repo).latest?.title)
+        val other = ReleaseCatalog(this, storage, api) { now }
+        other.visible(listOf(repo)).joinAll()
+        assertEquals(0, storage.reads)
+        other.enter(repo).join()
+        assertEquals(1, storage.reads)
+        assertEquals(1, metadata)
+        assertEquals(99, other.states.value.getValue(repo).stars)
+        now += 3_600_000
+        other.visible(listOf(repo)).joinAll()
+        assertEquals(2, metadata)
+        assertEquals(1, starCalls)
+        other.leave()
+        now += 23 * 3_600_000L
+        other.visible(listOf(repo)).joinAll()
+        assertEquals(2, starCalls)
+    }
+
+    @Test
+    fun twoConcurrentCallsAtMostAndQueuedWorkHonorsServerCooldown() = runTest {
+        var active = 0
+        var peak = 0
+        var calls = 0
+        val names = listOf(repo, "test/two", "test/three", "test/four")
+        val client = ReleaseCatalog(this, Store(), GitHubApi { _, _, _ ->
+            calls++
+            peak = maxOf(peak, ++active)
+            yield()
+            active--
+            HttpTextResponse(403, "", remaining = 0, resetSeconds = now / 1000 + 60, retryAfter = 80)
+        }) { now }
+        client.visible(names).joinAll()
+        assertEquals(2, calls)
+        assertEquals(2, peak)
+        assertEquals(now + 80_000, client.notice.value?.limit?.until)
+        client.dismiss()
+        client.enter(repo).join()
+        client.refresh(repo).join()
+        assertEquals(2, calls)
+        now += 80_000
+        client.refresh(repo).join()
+        assertEquals(3, calls)
+    }
+
+    @Test
+    fun failedRefreshPreservesRowsAndLastValidationAndAppendCanRetry() = runTest {
+        val storage = Store()
+        var good = true
+        val client = ReleaseCatalog(this, storage, GitHubApi { url, _, _ ->
+            if (!good) HttpTextResponse(403, "private") else if ("&page=2" in url) page(2) else page(1, 2)
+        }) { now }
+        client.enter(repo).join()
+        val old = storage.snapshot
+        good = false
+        now += 100
+        client.refresh(repo).join()
+        assertEquals(old, storage.snapshot)
+        val failure = client.states.value.getValue(repo)
+        assertEquals(listOf(1L), failure.items.map { it.id })
+        assertEquals(0, failure.scrollToTop)
+        assertNull(assertNotNull(client.notice.value).limit)
+        client.dismiss()
+        good = true
+        client.refresh(repo).join()
+        assertEquals(1, client.states.value.getValue(repo).scrollToTop)
+        good = false
+        client.more(repo).join()
+        assertNotNull(client.states.value.getValue(repo).appendFailure)
+        assertNull(client.notice.value)
+        good = true
+        client.more(repo, manual = true).join()
+        assertEquals(listOf(1L, 2L), client.states.value.getValue(repo).items.map { it.id })
+        assertNull(client.states.value.getValue(repo).nextAt)
+    }
+
+    @Test
+    fun twoFilteredPagesPauseUntilUserRequestsMore() = runTest {
+        var count = 0
+        val client = ReleaseCatalog(this, Store(), GitHubApi { _, _, _ ->
+            count++
+            if (count < 3) page(count, count + 1, asset = false) else page(count)
+        }) { now }
+        client.enter(repo).join()
+        assertEquals(0, client.states.value.getValue(repo).nextAt)
+        client.more(repo).join()
+        val empty = client.states.value.getValue(repo)
+        assertTrue(empty.hasMore)
+        assertNull(empty.nextAt)
+        client.more(repo).join()
+        assertEquals(2, count)
+        client.more(repo, manual = true).join()
+        assertEquals("v3", client.states.value.getValue(repo).latest?.title)
+        assertFalse(client.states.value.getValue(repo).hasMore)
+    }
+
+    @Test
+    fun lateResponseCannotResurrectRemovedRepositoryOrReportAnErrorAfterLeaving() = runTest {
+        val storage = Store()
+        val start = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val client = ReleaseCatalog(this, storage, GitHubApi { _, _, _ ->
+            start.complete(Unit)
+            withContext(NonCancellable) { gate.await() }
+            page(1)
+        }) { now }
+        val job = client.enter(repo)
+        start.await()
+        client.remove(repo)
+        gate.complete(Unit)
+        job.join()
+        assertTrue(storage.pages.isEmpty())
+        assertFalse(repo in client.states.value)
+        assertNull(client.notice.value)
+    }
+
+    @Test
+    fun shiftedPagesAreCheckedAtTheNewBoundaryEvenWithAllBodiesCached() = runTest {
+        val storage = Store()
+        var shift = 0
+        val calls = mutableListOf<Int>()
+        val client = ReleaseCatalog(this, storage, GitHubApi { url, _, _ ->
+            val n = url.substringAfter("&page=", "1").toInt()
+            calls += n
+            val start = 101 + (n - 1) * 50 - shift
+            val body = (start..minOf(start + 49, 250)).joinToString(",", "[", "]") {
+                page(it).text.drop(1).dropLast(1)
+            }
+            page(start, if (start + 49 < 250) n + 1 else null).copy(text = body)
+        }) { now }
+        client.enter(repo).join()
+        repeat(2) { client.more(repo).join() }
+        fun state() = client.states.value.getValue(repo)
+        assertEquals(150, state().items.size)
+        shift = 3
+        client.refresh(repo).join()
+        assertEquals(153, state().items.size)
+        assertEquals(50, state().nextAt)
+        repeat(3) { client.more(repo).join() }
+        assertEquals(listOf(1, 2, 3, 1, 2, 3, 4), calls)
+        assertEquals((98L..250L).toList(), state().items.map { it.id })
+        assertNull(state().nextAt)
+        assertTrue(storage.snapshot.history.parts.none { it.pending })
+    }
+
+    @Test
+    fun anOfflineReaderCanContinueThroughHistoryWithoutRetryingTheNetwork() = runTest {
+        val storage = Store()
+        val warm = ReleaseCatalog(this, storage, GitHubApi { url, _, _ ->
+            val n = url.substringAfter("&page=", "1").toInt()
+            page(n, if (n == 3) null else n + 1)
+        }) { now }
+        warm.enter(repo).join()
+        repeat(2) { warm.more(repo).join() }
+        val saved = storage.snapshot
+        now += 4_000_000L
+        var calls = 0
+        val offline = ReleaseCatalog(this, storage, GitHubApi { _, _, _ ->
+            calls++
+            HttpTextResponse(0, "", "offline")
+        }) { now }
+        offline.enter(repo).join()
+        repeat(3) { offline.more(repo).join() }
+        assertEquals(1, calls)
+        assertEquals(saved, storage.snapshot)
+        assertEquals(listOf(1L, 2L, 3L), offline.states.value.getValue(repo).items.map { it.id })
+    }
+
+    @Test
+    fun returningToListDuringAppendSuppressesLateFailureAndStopsPrefetch() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val client = ReleaseCatalog(this, Store(), GitHubApi { url, _, _ ->
+            if ("&page=2" in url) {
+                started.complete(Unit)
+                withContext(NonCancellable) { gate.await() }
+                HttpTextResponse(429, "")
+            } else if ("releases?" in url) page(1, 2) else stars
+        }) { now }
+        client.enter(repo).join()
+        val append = client.more(repo)
+        started.await()
+        client.visible(emptyList())
+        gate.complete(Unit)
+        append.join()
+        assertNull(client.notice.value)
+        assertFalse(client.states.value.getValue(repo).appending)
+    }
+
+    @Test
+    fun failureOnDiskLeavesThePreviousRecordExpired() = runTest {
+        val storage = Store()
+        var calls = 0
+        val client = ReleaseCatalog(this, storage, GitHubApi { _, _, _ -> page(++calls) }) { now }
+        client.enter(repo).join()
+        val original = storage.snapshot
+        now += 3_600_000
+        storage.reject = true
+        client.enter(repo).join()
+        assertEquals(original, storage.snapshot)
+        assertEquals("v2", client.states.value.getValue(repo).latest?.title)
+        storage.reject = false
+        client.enter(repo).join()
+        assertEquals(3, calls)
+        assertEquals("v3", storage.snapshot.history.latest?.title)
+    }
+}

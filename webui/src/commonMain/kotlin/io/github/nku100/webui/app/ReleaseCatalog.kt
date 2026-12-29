@@ -1,0 +1,365 @@
+package io.github.nku100.webui.app
+
+import io.github.nku100.webui.data.CacheConflict
+import io.github.nku100.webui.data.CacheSnapshot
+import io.github.nku100.webui.data.DriverRelease
+import io.github.nku100.webui.data.DriverSources
+import io.github.nku100.webui.data.GitHubApi
+import io.github.nku100.webui.data.GitHubFailure
+import io.github.nku100.webui.data.RateLimit
+import io.github.nku100.webui.data.ReleaseCache
+import io.github.nku100.webui.data.ReleaseRef
+import io.github.nku100.webui.data.ReleaseSlice
+import io.github.nku100.webui.data.ReleaseStorage
+import io.github.nku100.webui.data.StarCount
+import io.github.nku100.webui.data.cacheToken
+import io.github.nku100.webui.data.rateLimit
+import io.github.nku100.webui.platform.PlatformBridge
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+internal data class CatalogProblem(val limit: RateLimit? = null)
+
+internal data class ReleaseState(
+    val latest: ReleaseRef? = null,
+    val stars: Int? = null,
+    val items: List<DriverRelease> = emptyList(),
+    val loading: Boolean = true,
+    val refreshing: Boolean = false,
+    val appending: Boolean = false,
+    val hasRecords: Boolean = false,
+    val hasMore: Boolean = false,
+    val nextAt: Int? = null,
+    val failure: CatalogProblem? = null,
+    val appendFailure: CatalogProblem? = null,
+    val scrollToTop: Int = 0,
+)
+
+private const val HOUR = 3_600_000L
+private class CoolingDown : Exception()
+
+/** Confined to the view-model scope. All screens share the same in-flight work and rate limit. */
+internal class ReleaseCatalog(
+    private val scope: CoroutineScope,
+    private val storage: ReleaseStorage = ReleaseCache(),
+    private val api: GitHubApi = GitHubApi(),
+    private val now: () -> Long = PlatformBridge::currentTimeMillis,
+) {
+    private val entries = mutableMapOf<String, Entry>()
+    private val permits = Semaphore(2)
+    private val _states = MutableStateFlow<Map<String, ReleaseState>>(emptyMap())
+    val states = _states.asStateFlow()
+    private val _notice = MutableStateFlow<CatalogProblem?>(null)
+    val notice = _notice.asStateFlow()
+    private var limit: RateLimit? = null
+    private var consecutiveLimits = 0
+    private var screen: String? = null
+    private var notified = false
+    private val visited = mutableSetOf<String>()
+
+    private fun entry(name: String): Entry {
+        val key = requireNotNull(DriverSources.identity(name))
+        return entries.getOrPut(key) { Entry(requireNotNull(DriverSources.normalize(name)), key) }
+    }
+
+    fun dismiss() { _notice.value = null }
+
+    fun leave() = switchTo(null)
+
+    private fun switchTo(key: String?) {
+        if (screen == key) return
+        entries[screen]?.stopReading()
+        if (key == null) entries.values.forEach { it.cancel() }
+        screen = key
+        visited.clear()
+        notified = false
+        dismiss()
+    }
+
+    fun visible(names: List<String>): List<Job> {
+        switchTo("")
+        val visible = names.map(::entry).filter { visited.add(it.key) }
+        val requests = visible.map { it.loadFirst() }
+        return requests + visible.map { it.loadStars() }
+    }
+
+    fun enter(repo: String): Job {
+        val item = entry(repo)
+        switchTo(item.key)
+        return item.loadFirst()
+    }
+
+    fun refresh(repo: String): Job {
+        val item = entry(repo)
+        if (screen != item.key) return completed()
+        notified = false
+        dismiss()
+        return item.loadFirst(force = true)
+    }
+
+    fun more(repo: String, manual: Boolean = false): Job {
+        val item = entry(repo)
+        return if (screen == item.key) item.loadNext(manual) else completed()
+    }
+
+    suspend fun remove(repo: String) {
+        val key = requireNotNull(DriverSources.identity(repo))
+        entries.remove(key)?.cancel()
+        visited.remove(key)
+        _states.value -= key
+        optional { storage.remove(repo) }
+    }
+
+    private fun completed(): Job = Job().apply { complete() }
+
+    private fun notify(key: String, failure: CatalogProblem) {
+        if (screen != "" && screen != key) return
+        if (!notified || (_notice.value != null && failure.limit != null)) _notice.value = failure
+        notified = true
+    }
+
+    private fun cooldown() = limit?.takeIf { it.until > now() }
+
+    private suspend fun <T> request(block: suspend () -> T): T = permits.withPermit {
+        if (cooldown() != null) throw CoolingDown()
+        try {
+            block().also { if (cooldown() == null) consecutiveLimits = 0 }
+        } catch (error: GitHubFailure) {
+            currentCoroutineContext().ensureActive()
+            val active = cooldown()
+            val received = error.response.rateLimit(now(), consecutiveLimits)
+            if (received != null) {
+                if (active == null) consecutiveLimits++
+                if (active == null || received.until > active.until) limit = received
+            }
+            throw error
+        }
+    }
+
+    private fun fresh(checkedAt: Long, ttl: Long) = checkedAt > 0 && now() - checkedAt in 0 until ttl
+
+    private inner class Entry(val repo: String, val key: String) {
+        private var snapshot = CacheSnapshot()
+        private var opened = false
+        private val pages = mutableMapOf<String, List<DriverRelease>>()
+        private var first: Job? = null
+        private var stars: Job? = null
+        private var append: Job? = null
+        private var state = ReleaseState()
+        private var paused = false
+        private val parts get() = snapshot.history.parts
+
+        fun cancel() {
+            first?.cancel()
+            stars?.cancel()
+            append?.cancel()
+        }
+
+        fun stopReading() {
+            append?.cancel()
+            if (state.refreshing) first?.cancel()
+        }
+
+        private fun show(next: ReleaseState = state) {
+            if (entries[key] !== this) return
+            val visible = parts.flatMap { part ->
+                val releases = pages[part.key] ?: return@flatMap emptyList()
+                val ids = part.refs.mapTo(mutableSetOf()) { it.id }
+                releases.filter { it.id in ids }
+            }.sortedByDescending { it.publishedAt }
+            val step = nextStep(next)
+            state = next.copy(
+                latest = snapshot.history.latest,
+                stars = snapshot.stars?.count,
+                items = visible,
+                hasRecords = parts.any { it.refs.isNotEmpty() },
+                hasMore = step != null || next.appendFailure != null,
+                nextAt = step?.before?.takeUnless { paused || next.appending || next.loading || next.refreshing },
+            )
+            _states.value += key to state
+        }
+
+        private suspend fun open() {
+            val cached = optional { storage.open(repo) } ?: return
+            snapshot = cached
+            opened = true
+            pages.keys.retainAll(parts.map { it.key }.toSet())
+            show()
+        }
+
+        private suspend fun read(part: ReleaseSlice): Boolean {
+            if (pages.containsKey(part.key)) return true
+            val page = optional { storage.read(repo, part) } ?: return false
+            currentCoroutineContext().ensureActive()
+            if (part !in parts) return false
+            pages[part.key] = page.releases
+            show()
+            return true
+        }
+
+        fun loadFirst(force: Boolean = false): Job {
+            val running = first?.takeIf { it.isActive }
+            if (running != null && (!force || state.refreshing)) {
+                val cached = parts.firstOrNull()
+                if (screen == key && cached != null && cached.key !in pages) {
+                    return scope.launch {
+                        read(cached)
+                        running.join()
+                    }
+                }
+                return running
+            }
+            running?.cancel()
+            val older = append
+            older?.cancel()
+            return scope.launch {
+                running?.join()
+                older?.join()
+                paused = false
+                show(state.copy(loading = !force, refreshing = force, failure = null, appendFailure = null))
+                try {
+                    if (!opened || force) open()
+                    val cached = parts.firstOrNull()
+                    val valid = cached != null && (screen != key || read(cached))
+                    if (screen == key && valid) {
+                        // The newest downloadable release may be beyond a fully filtered first page.
+                        val latest = snapshot.history.latest
+                        if (latest != null && state.items.firstOrNull()?.id != latest.id) {
+                            parts.firstOrNull { latest in it.refs }?.let { read(it) }
+                        }
+                    }
+                    if (force || !valid || !fresh(cached.checkedAt, HOUR)) {
+                        fetch(1)
+                        if (force) show(state.copy(scrollToTop = state.scrollToTop + 1))
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    val problem = CatalogProblem(cooldown())
+                    show(state.copy(failure = problem))
+                    notify(key, problem)
+                } finally {
+                    show(state.copy(loading = false, refreshing = false))
+                }
+            }.also { first = it }
+        }
+
+        fun loadStars(): Job {
+            stars?.takeIf { it.isActive }?.let { return it }
+            return scope.launch {
+                first?.join()
+                if (snapshot.stars?.let { fresh(it.checkedAt, 24 * HOUR) } == true) return@launch
+                val count = optional { request { api.stars(repo) } }
+                currentCoroutineContext().ensureActive()
+                if (count == null) {
+                    cooldown()?.let { notify(key, CatalogProblem(it)) }
+                    return@launch
+                }
+                val data = StarCount(count, now())
+                val revision = optional { storage.publishStars(repo, snapshot, data) }
+                currentCoroutineContext().ensureActive()
+                snapshot = if (revision != null) snapshot.copy(stars = data, starRevision = revision)
+                    else snapshot.copy(stars = data.copy(checkedAt = 0))
+                show()
+            }.also { stars = it }
+        }
+
+        // Page boundaries are API boundaries. Cached rows beyond an unverified
+        // boundary remain readable, but must not delay revalidation until the old tail.
+        private fun nextStep(view: ReleaseState): Step? {
+            val offline = view.failure != null || view.appendFailure != null
+            var before = 0
+            for ((index, part) in parts.withIndex()) {
+                if (index > 0) {
+                    val missing = part.key !in pages
+                    val verify = part.pending || !fresh(part.checkedAt, HOUR)
+                    if (missing || (!offline && verify)) {
+                        val number = if (part.pending) snapshot.history.nextPage else part.page
+                        return Step(before, part, if (offline || !verify) null else number)
+                    }
+                }
+                before += part.refs.count { it.title != null }
+            }
+            if (offline) return null
+            return snapshot.history.nextPage?.let { Step(before, null, it) }
+        }
+
+        fun loadNext(manual: Boolean): Job {
+            append?.takeIf { it.isActive }?.let { return it }
+            if (first?.isActive == true || (paused && !manual)) return completed()
+            val initial = if (manual) state.copy(appendFailure = null, failure = null) else state
+            val step = nextStep(initial) ?: return completed()
+            return scope.launch {
+                val previous = state.items.size
+                show(initial.copy(appending = true))
+                try {
+                    val hit = step.part?.let { read(it) } ?: false
+                    val number = step.page ?: if (!hit) step.part?.page else null
+                    if (number != null) {
+                        if (initial.failure != null || initial.appendFailure != null) error("No cached page")
+                        fetch(number)
+                    }
+                    paused = state.items.isEmpty() && previous == 0 && parts.size > 1
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    val problem = CatalogProblem(cooldown())
+                    paused = step.part != null && step.part.key !in pages
+                    show(state.copy(appendFailure = problem))
+                    if (problem.limit != null && screen == key) notify(key, problem)
+                } finally {
+                    show(state.copy(appending = false))
+                }
+            }.also { append = it }
+        }
+
+        private suspend fun fetch(number: Int) {
+            val page = request { api.releases(repo, number) }
+            currentCoroutineContext().ensureActive()
+            val part = page.slice(cacheToken(), number, now())
+            val old = snapshot
+            val merged = old.history.merge(part)
+            val saved = try {
+                if (!opened) false else {
+                    storage.publish(repo, old, merged, part, page)
+                    true
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: CacheConflict) {
+                open()
+                if (screen == key) parts.firstOrNull()?.let { read(it) }
+                return
+            } catch (_: Exception) {
+                false
+            }
+            currentCoroutineContext().ensureActive()
+            if (!saved) opened = false
+            val history = if (saved) merged else old.history.merge(part.copy(checkedAt = 0))
+            snapshot = snapshot.copy(history = history, revision = if (saved) part.key else old.revision)
+            pages.keys.retainAll(parts.map { it.key }.toSet())
+            pages[part.key] = page.releases
+            show()
+        }
+    }
+
+    private data class Step(val before: Int, val part: ReleaseSlice?, val page: Int?)
+}
+
+private suspend fun <T> optional(block: suspend () -> T): T? = try {
+    block()
+} catch (error: CancellationException) {
+    throw error
+} catch (_: Exception) {
+    null
+}
