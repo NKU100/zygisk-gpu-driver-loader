@@ -63,7 +63,11 @@ GPU_DRIVER_TEST_ZIPS=/absolute/driver-one.zip:/absolute/driver-two.zip \
 
 本地和在线导入共用 `DriverStager`。共享代码检查 ZIP 目录、条目边界、CRC、ELF 与摘要。Android 在私有缓存中使用 `Inflater(true)` 解压，校验通过后一次复制到 root 暂存目录。WebUI 通过 KernelSU 的 `ksu.io()` 分块读写，使用 WebView 的 `DecompressionStream("deflate-raw")` 解压。发布前，`DriverRepository` 独立核对落盘内容，再更新索引。
 
-仓库列表仍由 WebView 的 `fetch` 或 APK 的 `HttpURLConnection` 读取。在线 ZIP 使用 Android 系统下载服务。APK 通过 `DownloadManager` 提交请求，收到完成广播后按任务 ID 核对结果。WebUI 用 `ksu.spawn` 启动 `download-driver.sh`，以 shell 用户身份访问 `DownloadProvider`，按唯一任务名检查状态。系统确认完成后才复制到私有目录并核对大小。首个请求限定为对应 GitHub 仓库的 Release 地址，重定向和下载期间的缓存写入由系统负责。导入上限为 512 MiB。
+仓库元数据通过 WebUI 的 `fetch` 或 APK 的 `HttpURLConnection` 直接读取。两个客户端共用 `ReleaseCatalog` 的调度规则，每次请求 50 条原始发布记录，响应上限 16 MiB，超时 45 秒。WebUI 由 `release-worker.js` 解析 GitHub 响应并提取元数据。续页使用响应头中的下一页页码，刷新时按原始 Release ID 衔接历史，不能从筛选后的卡片数推算页码。
+
+`ReleaseCache` 在 `/data/adb/zygisk_gpu_driver_loader/cache/repositories/` 中按仓库保存不可变的版本分页文件。APK 和 WebUI 通过同一把文件锁检查索引修订号，再原子替换索引。版本分页与 Star 的有效期分别为 1 小时和 24 小时。移除仓库只清理对应的元数据缓存。
+
+在线 ZIP 使用 Android 系统下载服务。APK 通过 `DownloadManager` 提交请求，收到完成广播后按任务 ID 核对结果。WebUI 用 `ksu.spawn` 启动 `download-driver.sh`，以 shell 用户身份访问 `DownloadProvider`，按唯一任务名检查状态。系统确认完成后才复制到私有目录并核对大小。首个请求限定为对应 GitHub 仓库的 Release 地址，重定向和下载期间的缓存写入由系统负责。导入上限为 512 MiB。
 
 取消后界面可以立即重试。APK 删除任务 ID 和对应缓存。WebUI 删除任务的 `live` 标记，由脚本清理下载记录、ZIP 和断点文件。清理中断后，在下次启动时重新检查本模块的遗留任务。
 
@@ -73,6 +77,7 @@ GPU_DRIVER_TEST_ZIPS=/absolute/driver-one.zip:/absolute/driver-two.zip \
 
 - 旧配置的驱动绑定、应用开关、备注和界面偏好保留。
 - 在 APK 和 KernelSU WebUI 中分别通过系统选择器取消、重选及导入 ZIP。核对原文件名和哈希，确认重复导入不会新增记录，异常 ZIP 不改变已有数据，各次操作结束后均无临时 ZIP 残留。
+- 先在一端加载仓库和历史版本，再用另一端断网打开。检查缓存命中、长文件名换行、更新说明与返回位置。下拉刷新失败时应保留原列表。核对更新说明中的表格和折叠区块，确认不会加载远程图片。
 - 在下载刚开始和正在写入时取消，立即重试同一个 ZIP。确认取消的任务不会发布驱动或关闭新弹窗，完成后下载记录、临时 ZIP 和隐藏的断点文件均已清理。中断进程后重开，确认只回收遗留任务。
 - 目标应用加载所选驱动，结合库映射、Vulkan 查询及实际渲染判断结果。
 - 切换系统驱动并重启应用后恢复系统库；未选中的应用不受影响。
