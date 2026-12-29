@@ -6,7 +6,6 @@ import io.github.nku100.webui.data.DriverDeleteResult
 import io.github.nku100.webui.data.DriverImportPhase
 import io.github.nku100.webui.data.DriverImportProgress
 import io.github.nku100.webui.data.DriverInfo
-import io.github.nku100.webui.data.DriverRelease
 import io.github.nku100.webui.data.DriverReleaseAsset
 import io.github.nku100.webui.data.DriverSources
 import io.github.nku100.webui.data.ModuleConfig
@@ -39,19 +38,9 @@ data class DriversActions(
     val onAddDefaultRepositories: suspend (List<String>) -> Boolean = { false },
     val onRemoveRepositories: suspend (List<String>) -> Boolean = { false },
     val onClearSourceError: () -> Unit = {},
-    val onToggleRepository: (String) -> Unit = {},
-    val onRetryRepository: (String) -> Unit = {},
     val onDownloadAsset: (DriverReleaseAsset) -> Unit = {},
     val onCancelDownload: () -> Unit = {},
     val onDismissImport: () -> Unit = {},
-)
-
-@Immutable
-data class DriverRepositoryReleases(
-    val releases: List<DriverRelease> = emptyList(),
-    val isLoading: Boolean = false,
-    val hasLoaded: Boolean = false,
-    val hasError: Boolean = false,
 )
 
 @Immutable
@@ -77,8 +66,6 @@ data class DriversUiState(
     val deleteError: DriverDeleteResult? = null,
     val deleteResetCount: Int = 0,
     val repositories: List<String> = DriverSources.defaults,
-    val expandedRepository: String? = null,
-    val repositoryReleases: Map<String, DriverRepositoryReleases> = emptyMap(),
     val sourceActionError: DriverSourceActionError? = null,
 ) {
     val showEmptyState: Boolean get() = listStatus == DriverListStatus.FRESH && drivers.isEmpty()

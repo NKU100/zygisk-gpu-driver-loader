@@ -1,7 +1,6 @@
 package io.github.nku100.webui.data
 
 import androidx.compose.runtime.Immutable
-import io.github.nku100.webui.platform.HttpTextResponse
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -86,17 +85,6 @@ object DriverSources {
         val keys = selected.mapNotNull(::identity).toSet()
         return deduplicate(current.filterNot { identity(it) in keys })
     }
-
-    suspend fun fetchReleases(repository: String): List<DriverRelease> =
-        GitHubApi().releases(repository, 1).releases
-
-    internal suspend fun fetchReleases(
-        repository: String,
-        fetch: suspend (String, Long, Long) -> HttpTextResponse,
-    ): List<DriverRelease> = GitHubApi(fetch).releases(repository, 1).releases
-
-    internal fun parseReleases(repository: String, content: String): List<DriverRelease> =
-        parsePage(repository, content, null, null).releases
 
     internal fun parsePage(
         repository: String,

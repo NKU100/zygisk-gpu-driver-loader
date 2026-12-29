@@ -91,9 +91,10 @@ internal class ReleaseCatalog(
         return requests + visible.map { it.loadStars() }
     }
 
-    fun enter(repo: String): Job {
+    fun enter(repo: String, resume: Boolean = false): Job {
         val item = entry(repo)
         switchTo(item.key)
+        if (resume && _states.value[item.key]?.items?.isNotEmpty() == true) return completed()
         return item.loadFirst()
     }
 

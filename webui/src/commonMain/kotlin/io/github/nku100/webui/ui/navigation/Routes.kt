@@ -21,6 +21,12 @@ sealed interface Route : NavKey {
     data object DriverRepositories : Route
 
     @Serializable
+    data class DriverReleases(val repository: String) : Route
+
+    @Serializable
+    data class DriverReleaseNotes(val repository: String, val releaseId: Long) : Route
+
+    @Serializable
     data class DriverApps(val driverId: String) : Route
 
     @Serializable

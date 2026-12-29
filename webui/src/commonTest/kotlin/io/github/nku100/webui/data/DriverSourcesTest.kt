@@ -74,7 +74,7 @@ class DriverSourcesTest {
           {"id":3,"tag_name":"draft","draft":true,"assets":[]}
         ]"""
 
-        val releases = DriverSources.parseReleases("owner/repo", json)
+        val releases = DriverSources.parsePage("owner/repo", json, null, null).releases
 
         assertEquals(1, releases.size)
         assertEquals("v1", releases.single().tag)
@@ -93,12 +93,12 @@ class DriverSourcesTest {
         var requestedMaxBytes = 0L
         var requestedTimeout = 0L
 
-        val releases = DriverSources.fetchReleases("owner/repo") { url, maxBytes, timeoutMillis ->
+        val releases = GitHubApi { url, maxBytes, timeoutMillis ->
             requestedUrl = url
             requestedMaxBytes = maxBytes
             requestedTimeout = timeoutMillis
             HttpTextResponse(200, json)
-        }
+        }.releases("owner/repo", 1).releases
 
         assertEquals("https://api.github.com/repos/owner/repo/releases?per_page=50", requestedUrl)
         assertEquals(16L * 1024 * 1024, requestedMaxBytes)
@@ -110,19 +110,19 @@ class DriverSourcesTest {
     @Test
     fun fetchReleasesSurfacesTransportAndHttpFailures() = runTest {
         assertFailsWith<IllegalStateException> {
-            DriverSources.fetchReleases("owner/repo") { _, _, _ ->
+            GitHubApi { _, _, _ ->
                 HttpTextResponse(0, "", "Failed to fetch")
-            }
+            }.releases("owner/repo", 1)
         }
         assertFailsWith<IllegalStateException> {
-            DriverSources.fetchReleases("owner/repo") { _, _, _ ->
+            GitHubApi { _, _, _ ->
                 HttpTextResponse(403, """{"message":"API rate limit exceeded"}""")
-            }
+            }.releases("owner/repo", 1)
         }
         assertFailsWith<IllegalStateException> {
-            DriverSources.fetchReleases("owner/repo") { _, _, _ ->
+            GitHubApi { _, _, _ ->
                 HttpTextResponse(200, """{"message":"not an array"}""")
-            }
+            }.releases("owner/repo", 1)
         }
     }
 }

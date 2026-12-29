@@ -7,7 +7,6 @@ import io.github.nku100.webui.data.DriverImportPhase
 import io.github.nku100.webui.data.DriverImportProgress
 import io.github.nku100.webui.data.DriverImportResult
 import io.github.nku100.webui.data.DriverInfo
-import io.github.nku100.webui.data.DriverRelease
 import io.github.nku100.webui.data.DriverReleaseAsset
 import io.github.nku100.webui.data.DriverRepository
 import io.github.nku100.webui.data.DriverSources
@@ -16,7 +15,6 @@ import io.github.nku100.webui.platform.PickedDriverZip
 import io.github.nku100.webui.platform.awaitNextFrame
 import io.github.nku100.webui.ui.screen.drivers.DriverAppsDraft
 import io.github.nku100.webui.ui.screen.drivers.DriverImportUiState
-import io.github.nku100.webui.ui.screen.drivers.DriverRepositoryReleases
 import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
 import io.github.nku100.webui.ui.screen.drivers.DriversUiState
@@ -47,7 +45,6 @@ class DriversController internal constructor(
         (DriverImportProgress) -> Unit,
     ) -> DriverImportResult = DriverRepository::downloadAndImportDriver,
     internal val catalog: ReleaseCatalog = ReleaseCatalog(scope),
-    private val fetchReleases: suspend (String) -> List<DriverRelease> = DriverSources::fetchReleases,
 ) {
     private val _state = MutableStateFlow(DriversUiState())
     val state: StateFlow<DriversUiState> = _state.asStateFlow()
@@ -256,80 +253,11 @@ class DriversController internal constructor(
     }
 
     private fun syncRepositories(repositories: List<String>) {
-        _state.update { current ->
-            if (current.repositories == repositories) return@update current
-            val retainedKeys = repositories.mapNotNull(DriverSources::identity).toSet()
-            current.copy(
-                repositories = repositories,
-                expandedRepository = current.expandedRepository?.takeIf { expanded ->
-                    DriverSources.identity(expanded) in retainedKeys
-                },
-                repositoryReleases = current.repositoryReleases.filterKeys { it in retainedKeys },
-            )
-        }
+        _state.update { it.copy(repositories = repositories) }
     }
 
     fun clearDriverSourceActionError() {
         _state.update { it.copy(sourceActionError = null) }
-    }
-
-    fun toggleDriverRepository(repository: String): Job = scope.launch {
-        val normalized = DriverSources.normalize(repository) ?: return@launch
-        val key = DriverSources.identity(normalized) ?: return@launch
-        val current = _state.value
-        if (current.expandedRepository?.let(DriverSources::identity) == key) {
-            _state.update { it.copy(expandedRepository = null) }
-            return@launch
-        }
-        _state.update { it.copy(expandedRepository = normalized) }
-        if (current.repositoryReleases[key]?.hasLoaded == true ||
-            current.repositoryReleases[key]?.isLoading == true
-        ) {
-            return@launch
-        }
-        loadDriverRepositoryReleases(normalized, key)
-    }
-
-    private suspend fun loadDriverRepositoryReleases(repository: String, key: String) {
-        _state.update {
-            it.copy(
-                repositoryReleases = it.repositoryReleases +
-                    (key to DriverRepositoryReleases(isLoading = true)),
-            )
-        }
-        try {
-            awaitNextFrame()
-            val releases = fetchReleases(repository)
-            _state.update { state ->
-                if (state.repositories.none { DriverSources.identity(it) == key }) return@update state
-                state.copy(
-                    repositoryReleases = state.repositoryReleases +
-                        (key to DriverRepositoryReleases(releases = releases, hasLoaded = true)),
-                )
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            _state.update { state ->
-                if (state.repositories.none { DriverSources.identity(it) == key }) return@update state
-                state.copy(
-                    repositoryReleases = state.repositoryReleases +
-                        (key to DriverRepositoryReleases(hasError = true)),
-                )
-            }
-        }
-    }
-
-    fun retryDriverRepository(repository: String): Job = scope.launch {
-        val normalized = DriverSources.normalize(repository) ?: return@launch
-        val key = DriverSources.identity(normalized) ?: return@launch
-        _state.update {
-            it.copy(
-                expandedRepository = normalized,
-                repositoryReleases = it.repositoryReleases - key,
-            )
-        }
-        loadDriverRepositoryReleases(normalized, key)
     }
 
     fun refreshDrivers(): Job = scope.launch {
