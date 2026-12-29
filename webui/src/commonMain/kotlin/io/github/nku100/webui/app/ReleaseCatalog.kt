@@ -345,9 +345,10 @@ internal class ReleaseCatalog(
                 false
             }
             currentCoroutineContext().ensureActive()
+            // A failed write leaves the disk revision and TTL untouched. The current
+            // reader can still advance past the page it just fetched without looping.
             if (!saved) opened = false
-            val history = if (saved) merged else old.history.merge(part.copy(checkedAt = 0))
-            snapshot = snapshot.copy(history = history, revision = if (saved) part.key else old.revision)
+            snapshot = snapshot.copy(history = merged, revision = if (saved) part.key else old.revision)
             pages.keys.retainAll(parts.map { it.key }.toSet())
             pages[part.key] = page.releases
             show()

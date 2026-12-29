@@ -283,6 +283,25 @@ class ReleaseCatalogTest {
     }
 
     @Test
+    fun aFailedAppendWriteDoesNotTriggerEndlessPrefetchOfTheSamePage() = runTest {
+        val storage = Store()
+        val calls = mutableListOf<Int>()
+        val client = ReleaseCatalog(this, storage, GitHubApi { url, _, _ ->
+            val number = url.substringAfter("&page=", "1").toInt()
+            calls += number
+            page(number, if (number < 3) number + 1 else null)
+        }) { now }
+        client.enter(repo).join()
+        val original = storage.snapshot
+        storage.reject = true
+        repeat(3) { client.more(repo).join() }
+        assertEquals(listOf(1, 2, 3), calls)
+        assertEquals(listOf(1L, 2L, 3L), client.states.value.getValue(repo).items.map { it.id })
+        assertEquals(original, storage.snapshot)
+        assertNull(client.states.value.getValue(repo).nextAt)
+    }
+
+    @Test
     fun failureOnDiskLeavesThePreviousRecordExpired() = runTest {
         val storage = Store()
         var calls = 0
