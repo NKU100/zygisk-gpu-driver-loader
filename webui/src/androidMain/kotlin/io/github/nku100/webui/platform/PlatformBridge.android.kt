@@ -10,6 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -67,33 +70,52 @@ actual object PlatformBridge {
         } catch (error: Exception) {
             return@withContext HttpTextResponse(0, "", error.message ?: "Invalid URL")
         }
+        releaseResponse(connection, maxBytes, timeoutMillis)
+    }
+
+    internal suspend fun releaseResponse(
+        connection: HttpURLConnection,
+        maxBytes: Long,
+        timeoutMillis: Long,
+    ): HttpTextResponse = withContext(Dispatchers.IO) {
+        // A socket read timeout starts over with each chunk. Disconnect while the
+        // blocking read is in flight when the overall deadline or the caller cancels.
         try {
-            val status = connection.responseCode
-            val response = HttpTextResponse(
-                statusCode = status,
-                text = "",
-                link = connection.getHeaderField("Link"),
-                remaining = connection.getHeaderField("X-RateLimit-Remaining")?.toIntOrNull(),
-                resetSeconds = connection.getHeaderField("X-RateLimit-Reset")?.toLongOrNull(),
-                retryAfter = connection.getHeaderField("Retry-After")?.toLongOrNull(),
-            )
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val limit = if (status in 200..299) maxBytes else ERROR_BODY_LIMIT_BYTES
-            if (stream == null) {
-                return@withContext response.copy(
-                    error = if (status in 200..299) "Response body unavailable" else null,
-                )
-            }
-            val body = stream.use { readBounded(it, limit) }
-                ?: return@withContext response.copy(error = "Response exceeds size limit")
-            response.copy(text = body.decodeToString())
+            withTimeoutOrNull(timeoutMillis) {
+                val reader = async { readReleaseResponse(connection, maxBytes) }
+                try {
+                    reader.await()
+                } finally {
+                    connection.disconnect()
+                }
+            } ?: HttpTextResponse(0, "", "Request timed out")
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             HttpTextResponse(0, "", error.message ?: "Request failed")
-        } finally {
-            connection.disconnect()
         }
+    }
+
+    private suspend fun readReleaseResponse(connection: HttpURLConnection, maxBytes: Long): HttpTextResponse {
+        val status = connection.responseCode
+        val response = HttpTextResponse(
+            statusCode = status,
+            text = "",
+            link = connection.getHeaderField("Link"),
+            remaining = connection.getHeaderField("X-RateLimit-Remaining")?.toIntOrNull(),
+            resetSeconds = connection.getHeaderField("X-RateLimit-Reset")?.toLongOrNull(),
+            retryAfter = connection.getHeaderField("Retry-After")?.toLongOrNull(),
+        )
+        val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+        val limit = if (status in 200..299) maxBytes else ERROR_BODY_LIMIT_BYTES
+        if (stream == null) {
+            return response.copy(
+                error = if (status in 200..299) "Response body unavailable" else null,
+            )
+        }
+        val body = stream.use { readBounded(it, limit) }
+            ?: return response.copy(error = "Response exceeds size limit")
+        return response.copy(text = body.decodeToString())
     }
 
     actual suspend fun execDriverImport(command: String): ShellResult = executeRootCommand(command, 5 * 60)
@@ -132,11 +154,12 @@ actual object PlatformBridge {
         }
     }
 
-    private fun readBounded(input: InputStream, maxBytes: Long): ByteArray? {
+    private suspend fun readBounded(input: InputStream, maxBytes: Long): ByteArray? {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(16 * 1024)
         var total = 0L
         while (true) {
+            currentCoroutineContext().ensureActive()
             val read = input.read(buffer)
             if (read < 0) return output.toByteArray()
             total += read
