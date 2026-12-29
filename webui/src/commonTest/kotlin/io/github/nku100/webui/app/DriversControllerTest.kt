@@ -206,6 +206,33 @@ class DriversControllerTest {
     }
 
     @Test
+    fun lateInitialListCannotReplaceTheRefreshAfterImport() = runTest {
+        for (failLate in listOf(false, true)) {
+            val files = FakeFileStore()
+            val initial = CompletableDeferred<List<DriverInfo>>()
+            var calls = 0
+            val controller = DriversController(
+                moduleController = createModuleController(files, ConfigRepository(files), this),
+                scope = this,
+                listInstalled = { if (++calls == 1) initial.await() else listOf(installed) },
+            )
+            controller.load()
+            controller.importDriverZip { _, _ -> DriverImportResult.Accepted(installed) }.join()
+            assertEquals(2, calls)
+            assertEquals(listOf(installed), controller.state.value.drivers)
+
+            if (failLate) initial.completeExceptionally(IllegalStateException("old read failed"))
+            else initial.complete(emptyList())
+            yield()
+
+            val state = controller.state.value
+            assertEquals(listOf(installed), state.drivers)
+            assertEquals(DriverListStatus.FRESH, state.listStatus)
+            assertEquals(installed, state.importDialog?.driver)
+        }
+    }
+
+    @Test
     fun downloadOffersRetryOnlyAfterTheFollowUpReadFails() = runTest {
         val files = FakeFileStore()
         var read = CompletableDeferred<List<DriverInfo>>()

@@ -499,7 +499,13 @@ object DriverRepository {
     internal suspend fun listStored(execute: RootCommand = PlatformBridge::exec): List<DriverInfo> = readIndex(execute).filter { record ->
         if (!isSafeRecord(record)) return@filter false
         val dir = "$root/${record.driverId}"
-        execute("test -f ${quote("$dir/meta.json")} && test -f ${quote("$dir/${record.libraryName}")}").errno == 0
+        val files = "test -f ${quote("$dir/meta.json")} && test -f ${quote("$dir/${record.libraryName}")}"
+        // A failed su call can have the same exit status as a missing file.
+        when (checked("if $files; then printf present; else printf missing; fi", execute).stdout.trim()) {
+            "present" -> true
+            "missing" -> false
+            else -> throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
+        }
     }.map { it.info() }
 
     internal suspend fun deleteStored(

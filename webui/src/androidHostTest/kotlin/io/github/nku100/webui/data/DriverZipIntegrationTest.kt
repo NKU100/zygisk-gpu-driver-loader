@@ -184,6 +184,24 @@ class DriverZipIntegrationTest {
     }
 
     @Test
+    fun listingDistinguishesAnUnavailableCheckFromAMissingLibrary() = runBlocking {
+        sandbox {
+            val driver = assertIs<DriverImportResult.Accepted>(importArchive()).driver
+            assertEquals(listOf(driver), DriverRepository.listStored(execute))
+            for (reply in listOf(ShellResult(-1, "", "timeout"), ShellResult(1, "", "denied"), ShellResult(0, "", ""))) {
+                intercept = { command -> if ("libtest.so" in command) reply else null }
+                val failure = assertFailsWith<DriverStoreException> { DriverRepository.listStored(execute) }
+                assertEquals(DriverArchiveError.STORAGE_ERROR, failure.code)
+            }
+            intercept = { null }
+            assertEquals(listOf(driver), DriverRepository.listStored(execute))
+            check(File(root, driver.driverId + "/libtest.so").delete())
+            assertTrue(DriverRepository.listStored(execute).isEmpty())
+            assertEquals(driver, DriverRepository.readIndex(execute).single().info())
+        }
+    }
+
+    @Test
     fun refusesADirectoryInPlaceOfTheIndexBeforePublishing() = runBlocking {
         sandbox {
             check(index.mkdir())

@@ -562,6 +562,7 @@ private class InMemoryRootShell {
                 }
                 ok(results.joinToString("!"))
             }
+            command.startsWith("if test -f ") -> ok(if (args.all { it in files }) "present" else "missing")
             command.startsWith("test -f ") -> if (args.all { it in files }) ok() else failed()
             command.startsWith("test -d ") -> if (args.first() in directories) ok() else failed()
             command.startsWith("test -e ") -> if (args.first() in directories || args.first() in files) ok() else failed()

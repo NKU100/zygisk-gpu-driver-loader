@@ -50,6 +50,7 @@ class DriversController(
     val state: StateFlow<DriversUiState> = _state.asStateFlow()
 
     private var driverDownloadJob: Job? = null
+    private var listRequestId = 0L
 
     fun load() {
         launchNow {
@@ -329,13 +330,15 @@ class DriversController(
     }
 
     private suspend fun refreshDriverList() {
+        // The initial load can still be in flight when an import or deletion starts a newer read.
+        val requestId = ++listRequestId
         try {
             val installed = listInstalled()
-            _state.update { it.withVerifiedList(installed) }
+            if (requestId == listRequestId) _state.update { it.withVerifiedList(installed) }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            _state.update { it.afterListFailure() }
+            if (requestId == listRequestId) _state.update { it.afterListFailure() }
         }
     }
 
