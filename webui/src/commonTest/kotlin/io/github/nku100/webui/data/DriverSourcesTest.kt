@@ -52,7 +52,7 @@ class DriverSourcesTest {
     fun removesDefaultAndCustomSourcesByCanonicalIdentity() {
         val sources = DriverSources.defaults + "owner/repo"
 
-        val removed = DriverSources.remove(sources, "https://github.com/K11MCH1/AdrenoToolsDrivers/releases")
+        val removed = DriverSources.remove(sources, listOf("https://github.com/K11MCH1/AdrenoToolsDrivers/releases"))
 
         assertFalse(removed.any { it.equals("K11MCH1/AdrenoToolsDrivers", ignoreCase = true) })
         assertTrue(removed.contains("owner/repo"))

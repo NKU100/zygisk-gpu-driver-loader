@@ -9,6 +9,7 @@ import io.github.nku100.webui.data.DriverImportPhase
 import io.github.nku100.webui.data.DriverImportProgress
 import io.github.nku100.webui.data.DriverImportResult
 import io.github.nku100.webui.data.DriverInfo
+import io.github.nku100.webui.data.DriverSources
 import io.github.nku100.webui.data.DriverReleaseAsset
 import io.github.nku100.webui.data.FileStore
 import io.github.nku100.webui.data.ModuleConfig
@@ -39,12 +40,14 @@ class DriversControllerTest {
         val files: MutableMap<String, String> = mutableMapOf(),
         var failWrites: Boolean = false,
     ) : FileStore {
+        var writes = 0
         override suspend fun exists(path: String): Boolean = path in files
 
         override suspend fun read(path: String): String =
             files[path] ?: error("Missing file: $path")
 
         override suspend fun write(path: String, content: String) {
+            writes++
             if (failWrites) error("write failed")
             files[path] = content
         }
@@ -547,10 +550,47 @@ class DriversControllerTest {
 
         val savedRepositories = controller.state.value.repositories
         files.failWrites = true
-        assertFalse(controller.removeDriverRepository("Example/Drivers"))
+        assertFalse(controller.removeDriverRepositories(listOf("Example/Drivers")))
         assertEquals(DriverSourceActionError.SAVE_FAILED, controller.state.value.sourceActionError)
         assertEquals(savedRepositories, controller.state.value.repositories)
         assertTrue("Example/Drivers" in moduleController.state.value.config.driverRepositories.orEmpty())
+    }
+
+    @Test
+    fun repositoryBatchesWriteOnceAndRetainExplicitEmptyListsAndDriverBindings() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val config = ConfigRepository(files)
+        val saved = ModuleConfig(
+            packageSettings = mapOf("app.game" to PackageSettings(driverId = installed.driverId)),
+            targetPackages = listOf("app.game"),
+        )
+        config.save(saved)
+        val module = createModuleController(files, config, this)
+        module.load()
+        yield()
+        val cache = ReleaseCatalogTest.Store()
+        val controller = DriversController(
+            module, this, listInstalled = { listOf(installed) },
+            catalog = ReleaseCatalog(this, cache),
+        )
+        controller.load()
+        yield()
+        val before = files.writes
+        val defaults = DriverSources.defaults
+        files.failWrites = true
+        assertFalse(controller.removeDriverRepositories(defaults))
+        assertTrue(cache.removed.isEmpty())
+        assertEquals(defaults, controller.state.value.repositories)
+        files.failWrites = false
+        assertTrue(controller.removeDriverRepositories(defaults.map { it.lowercase() }))
+        assertEquals(before + 2, files.writes)
+        assertEquals(defaults, cache.removed)
+        assertEquals(saved.copy(driverRepositories = emptyList()), config.load())
+        assertTrue(DriverSources.effective(config.load().driverRepositories).isEmpty())
+        assertTrue(controller.addDefaultDriverRepositories(listOf(defaults[3], "foreign/repo", defaults[1].lowercase())))
+        assertEquals(before + 3, files.writes)
+        assertEquals(saved.copy(driverRepositories = listOf(defaults[1], defaults[3])), config.load())
+        assertEquals(listOf(installed), controller.state.value.drivers)
     }
 
     @Test

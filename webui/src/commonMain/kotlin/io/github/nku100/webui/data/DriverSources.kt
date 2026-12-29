@@ -77,11 +77,14 @@ object DriverSources {
         return deduplicate(current + repository)
     }
 
-    fun addDefaults(current: List<String>): List<String> = deduplicate(current + defaults)
+    fun addDefaults(current: List<String>, selected: List<String> = defaults): List<String> {
+        val keys = selected.mapNotNull(::identity).toSet()
+        return deduplicate(current + defaults.filter { identity(it) in keys })
+    }
 
-    fun remove(current: List<String>, value: String): List<String> {
-        val identity = identity(value) ?: return deduplicate(current)
-        return deduplicate(current.filterNot { identity(it) == identity })
+    fun remove(current: List<String>, selected: List<String>): List<String> {
+        val keys = selected.mapNotNull(::identity).toSet()
+        return deduplicate(current.filterNot { identity(it) in keys })
     }
 
     suspend fun fetchReleases(repository: String): List<DriverRelease> =

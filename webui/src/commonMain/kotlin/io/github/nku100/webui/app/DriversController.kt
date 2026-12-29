@@ -34,7 +34,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
-class DriversController(
+class DriversController internal constructor(
     private val moduleController: ModuleController,
     private val scope: CoroutineScope,
     private val listInstalled: suspend () -> List<DriverInfo> = DriverRepository::listDrivers,
@@ -46,12 +46,14 @@ class DriversController(
         DriverReleaseAsset,
         (DriverImportProgress) -> Unit,
     ) -> DriverImportResult = DriverRepository::downloadAndImportDriver,
+    internal val catalog: ReleaseCatalog = ReleaseCatalog(scope),
     private val fetchReleases: suspend (String) -> List<DriverRelease> = DriverSources::fetchReleases,
 ) {
     private val _state = MutableStateFlow(DriversUiState())
     val state: StateFlow<DriversUiState> = _state.asStateFlow()
 
     private var driverDownloadJob: Job? = null
+    private var savingRepositories = false
     private var listRequestId = 0L
 
     fun load() {
@@ -62,6 +64,8 @@ class DriversController(
     }
 
     fun updateFromConfig(config: ModuleConfig) {
+        // ModuleController publishes the optimistic config before the disk write finishes.
+        if (savingRepositories) return
         syncRepositories(DriverSources.effective(config.driverRepositories))
     }
 
@@ -215,25 +219,20 @@ class DriversController(
         return saveDriverRepositories(DriverSources.add(repositories, normalized))
     }
 
-    suspend fun addDefaultDriverRepositories(): Boolean {
-        val repositories = DriverSources.addDefaults(
-            DriverSources.effective(moduleController.state.value.config.driverRepositories),
-        )
-        return saveDriverRepositories(repositories)
-    }
+    suspend fun addDefaultDriverRepositories(selected: List<String>): Boolean =
+        saveDriverRepositories(DriverSources.addDefaults(_state.value.repositories, selected))
 
-    suspend fun removeDriverRepository(repository: String): Boolean {
-        val repositories = DriverSources.remove(
-            DriverSources.effective(moduleController.state.value.config.driverRepositories),
-            repository,
-        )
-        return saveDriverRepositories(repositories)
-    }
+    suspend fun removeDriverRepositories(selected: List<String>): Boolean =
+        saveDriverRepositories(DriverSources.remove(_state.value.repositories, selected))
 
     private suspend fun saveDriverRepositories(repositories: List<String>): Boolean {
+        if (savingRepositories) return false
+        savingRepositories = true
+        val before = _state.value.repositories
         return try {
-            val saved = moduleController.updateConfigAndWait {
-                it.copy(driverRepositories = repositories)
+            val saved = moduleController.updateConfigAndWait(reportFailure = false) { current ->
+                check(DriverSources.effective(current.driverRepositories) == before)
+                current.copy(driverRepositories = repositories)
             }
             if (!saved) {
                 _state.update { it.copy(sourceActionError = DriverSourceActionError.SAVE_FAILED) }
@@ -241,12 +240,18 @@ class DriversController(
             }
             syncRepositories(repositories)
             _state.update { it.copy(sourceActionError = null) }
+            val retained = repositories.mapNotNull(DriverSources::identity).toSet()
+            for (name in before) {
+                if (DriverSources.identity(name) !in retained) catalog.remove(name)
+            }
             true
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
             _state.update { it.copy(sourceActionError = DriverSourceActionError.SAVE_FAILED) }
             false
+        } finally {
+            savingRepositories = false
         }
     }
 

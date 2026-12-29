@@ -373,7 +373,7 @@ fun DriverRepositoriesPage(
                                     scope.launch {
                                         sourceActionBusy = true
                                         try {
-                                            val added = actions.onAddDefaultRepositories()
+                                            val added = actions.onAddDefaultRepositories(DriverSources.defaults)
                                             if (added) showDefaultRepositoriesDialog = false
                                         } finally {
                                             sourceActionBusy = false
@@ -480,7 +480,7 @@ fun DriverRepositoriesPage(
                                     scope.launch {
                                         sourceActionBusy = true
                                         try {
-                                            val removed = actions.onRemoveRepository(repository)
+                                            val removed = actions.onRemoveRepositories(listOf(repository))
                                             if (removed) confirmDeleteRepository = null
                                         } finally {
                                             sourceActionBusy = false

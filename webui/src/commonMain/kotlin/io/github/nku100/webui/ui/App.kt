@@ -89,7 +89,7 @@ fun App(viewModel: AppViewModel) {
             onUpdateSortConfig = container.driversController::updateSortConfig,
             onAddRepository = container.driversController::addDriverRepository,
             onAddDefaultRepositories = container.driversController::addDefaultDriverRepositories,
-            onRemoveRepository = container.driversController::removeDriverRepository,
+            onRemoveRepositories = container.driversController::removeDriverRepositories,
             onClearSourceError = container.driversController::clearDriverSourceActionError,
             onToggleRepository = { container.driversController.toggleDriverRepository(it) },
             onRetryRepository = { container.driversController.retryDriverRepository(it) },

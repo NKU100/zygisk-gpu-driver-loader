@@ -26,7 +26,8 @@ class ReleaseCatalogTest {
     private var now = 100_000_000L
     private val stars = HttpTextResponse(200, """{"stargazers_count":99}""")
 
-    private class Store : ReleaseStorage {
+    internal class Store : ReleaseStorage {
+        val removed = mutableListOf<String>()
         var snapshot = CacheSnapshot(revision = "original", starRevision = "initial")
         val pages = mutableMapOf<String, ReleasePage>()
         var reject = false
@@ -52,6 +53,7 @@ class ReleaseCatalogTest {
         }
 
         override suspend fun remove(repo: String) {
+            removed += repo
             pages.clear()
             snapshot = CacheSnapshot(revision = "new", starRevision = "initial")
         }
