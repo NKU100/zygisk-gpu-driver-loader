@@ -103,10 +103,12 @@ import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.FileDownloads
 import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+import top.yukonga.miuix.kmp.theme.MiuixTheme.colorSchemeMode
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
@@ -337,6 +339,12 @@ private fun DriverReleaseCard(
 ) {
     val summary = remember(release.notes) { releaseSummaryResult(release.notes) }
     val secondary = colorScheme.onSurfaceVariantSummary
+    val downloadBackground = colorScheme.secondaryContainer.copy(alpha = 0.8f)
+    val downloadIconAlpha = when (colorSchemeMode) {
+        ColorSchemeMode.Dark, ColorSchemeMode.MonetDark -> 0.7f
+        else -> 0.9f
+    }
+    val downloadTint = colorScheme.onSurface.copy(alpha = downloadIconAlpha)
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
         insideMargin = PaddingValues(16.dp),
@@ -386,13 +394,13 @@ private fun DriverReleaseCard(
                     minWidth = 42.dp,
                     minHeight = 42.dp,
                     cornerRadius = 21.dp,
-                    backgroundColor = colorScheme.primary.copy(alpha = 0.1f),
+                    backgroundColor = downloadBackground,
                 ) {
                     Icon(
-                        MiuixIcons.Symbol.Download.toImageVector(),
+                        MiuixIcons.Symbol.FileDownloads.toImageVector(),
                         contentDescription = stringResource(Res.string.driver_download_install),
-                        modifier = Modifier.size(22.dp),
-                        tint = colorScheme.primary,
+                        modifier = Modifier.size(24.dp),
+                        tint = downloadTint,
                     )
                 }
             }
