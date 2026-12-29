@@ -254,7 +254,16 @@ private class AndroidDriverStageIo(
 private fun safeName(name: String): Boolean = name.isNotEmpty() && name != "." && name != ".." &&
     name.none { it == '/' || it == '\\' || it == '\u0000' || it.code < 0x20 }
 
-private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
+// Single-quote escaping can quadruple a filename and overflow the 128 KiB su -c argument
+// on 4 KiB page devices. Double quotes bound expansion to two bytes per ASCII character.
+private fun shellQuote(value: String): String = buildString {
+    append('"')
+    for (ch in value) {
+        if (ch == '"' || ch == '\\' || ch == '$' || ch == '`') append('\\')
+        append(ch)
+    }
+    append('"')
+}
 
 private object FilesLink {
     fun isLink(file: File): Boolean = try { java.nio.file.Files.isSymbolicLink(file.toPath()) } catch (_: Exception) { true }

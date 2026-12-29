@@ -74,7 +74,7 @@ class DriverStageIoAndroidTest {
     fun finishCopiesOnlyNamedRegularFilesWithoutOverwriting() = runBlocking {
         withSandbox { cache, source, stage, execute ->
             source.writeBytes(byteArrayOf(1))
-            val quotedName = "lib 'quoted'.so"
+            val quotedName = "lib 'quoted' \"\$HOME\" $(printf a) `printf b` !.so"
             val rootCalls = mutableListOf<String>()
             val countedExecute: RootCommand = { command ->
                 rootCalls += command
@@ -138,14 +138,20 @@ class DriverStageIoAndroidTest {
     fun maximumLibrarySetFitsOneRootCommand() = runBlocking {
         withSandbox { cache, source, stage, _ ->
             source.writeBytes(byteArrayOf(1))
-            val files = List(128) { "lib$it-" + "a".repeat(230) + ".so" } + "meta.json"
-            val capture: RootCommand = { command ->
-                assertTrue(command.encodeToByteArray().size < 128 * 1024)
-                ShellResult(0, "", "")
-            }
-            withAndroidDriverStageIo(cache, source.path, stage.path, false, capture) { io ->
-                files.forEach { io.openFile(it).useOutput { write(byteArrayOf(1)) } }
-                io.finish(files)
+            for (fill in listOf('a', '\'', '$', '"', '`')) {
+                val files = List(128) { "lib$it-".padEnd(252, fill) + ".so" } + "meta.json"
+                var calls = 0
+                val capture: RootCommand = { command ->
+                    calls++
+                    val length = command.encodeToByteArray().size
+                    assertTrue(length < 128 * 1024, "copy command with '$fill' takes $length bytes")
+                    ShellResult(0, "", "")
+                }
+                withAndroidDriverStageIo(cache, source.path, stage.path, false, capture) { io ->
+                    files.forEach { io.openFile(it).useOutput { write(byteArrayOf(1)) } }
+                    io.finish(files)
+                }
+                assertEquals(1, calls)
             }
         }
     }
