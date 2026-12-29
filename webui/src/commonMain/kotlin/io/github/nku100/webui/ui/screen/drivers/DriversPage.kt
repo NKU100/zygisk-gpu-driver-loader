@@ -193,7 +193,7 @@ fun DriversPage(
                 overscrollEffect = null,
             ) {
                 item { Spacer(Modifier.height(6.dp)) }
-                if (state.isBusy && state.listStatus != DriverListStatus.LOADING) {
+                if (state.isBusy && state.importDialog == null && state.listStatus != DriverListStatus.LOADING) {
                     item { DriverStatusText(stringResource(Res.string.driver_working)) }
                 }
                 if (state.canRetryList) {
@@ -213,16 +213,6 @@ fun DriversPage(
                                 onClick = actions.onRetryList,
                             )
                         }
-                    }
-                }
-                state.importError?.let { error ->
-                    item { DriverStatusText(importErrorText(error), isError = true) }
-                }
-                state.importedDriver?.let { driver ->
-                    item {
-                        DriverStatusText(
-                            stringResource(Res.string.driver_import_success, driver.name),
-                        )
                     }
                 }
                 state.deleteError?.let { error ->
@@ -319,6 +309,11 @@ fun DriversPage(
                 },
             )
         }
+        DriverImportDialog(
+            state = state.importDialog?.takeIf { it.asset == null },
+            actions = actions,
+            backdrop = blurBackdrop,
+        )
     }
 }
 
@@ -602,10 +597,20 @@ private fun driverImportedAtLabel(epochMillis: Long, detailed: Boolean): String 
 @Composable
 internal fun importErrorText(error: DriverArchiveError): String = when (error) {
     DriverArchiveError.CANCELLED -> stringResource(Res.string.cancel)
-    DriverArchiveError.TRANSFER_FAILED, DriverArchiveError.STORAGE_ERROR ->
-        stringResource(Res.string.driver_storage_error)
+    DriverArchiveError.INVALID_ZIP -> stringResource(Res.string.driver_invalid_zip)
+    DriverArchiveError.TRANSFER_FAILED -> stringResource(Res.string.driver_transfer_failed)
+    DriverArchiveError.STORAGE_ERROR -> stringResource(Res.string.driver_storage_error)
+    DriverArchiveError.INVALID_ARCHIVE_HASH -> stringResource(Res.string.driver_invalid_archive_hash)
+    DriverArchiveError.INVALID_ENTRY_PATH -> stringResource(Res.string.driver_invalid_entry_path)
+    DriverArchiveError.SYMBOLIC_LINK -> stringResource(Res.string.driver_symbolic_link)
+    DriverArchiveError.MISSING_META_JSON -> stringResource(Res.string.driver_missing_meta_json)
+    DriverArchiveError.INVALID_META_JSON_ENTRY -> stringResource(Res.string.driver_invalid_meta_json)
+    DriverArchiveError.MISSING_LIBRARY_NAME -> stringResource(Res.string.driver_missing_library_name)
+    DriverArchiveError.DUPLICATE_LIBRARY_NAME -> stringResource(Res.string.driver_duplicate_library_name)
+    DriverArchiveError.LIBRARY_OUTSIDE_ROOT -> stringResource(Res.string.driver_library_outside_root)
+    DriverArchiveError.LIBRARY_NOT_FOUND -> stringResource(Res.string.driver_library_not_found)
+    DriverArchiveError.LIBRARY_NAME_MISMATCH -> stringResource(Res.string.driver_library_name_mismatch)
     DriverArchiveError.UNSUPPORTED_ABI -> stringResource(Res.string.driver_unsupported_abi)
-    else -> stringResource(Res.string.driver_invalid_zip)
 }
 
 @Composable

@@ -3,6 +3,7 @@ package io.github.nku100.webui.platform
 import io.github.nku100.webui.data.DriverArchiveError
 import io.github.nku100.webui.data.DriverImportResult
 import io.github.nku100.webui.data.DriverSources
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -31,7 +32,31 @@ class DriverZipPickerTest {
     }
 
     @Test
-    fun invalidProviderSizesDoNotReachTheHelper() = withCache { dir ->
+    fun shortReadsReportActualBytesAndPreserveUnknownTotalBeforeStaging() = withCache { dir ->
+        for (size in listOf(7L, null)) {
+            val stream = object : ByteArrayInputStream(ByteArray(7)) {
+                override fun read(bytes: ByteArray, offset: Int, length: Int): Int =
+                    super.read(bytes, offset, minOf(3, length))
+            }
+            val progress = mutableListOf<Long>()
+            var staged = false
+            importDocument(dir, "driver.zip", size, { stream }, onReading = { name, copied, total ->
+                assertEquals("driver.zip", name)
+                assertEquals(size, total)
+                assertTrue(!staged)
+                progress += copied
+            }) { path, _ ->
+                staged = true
+                assertEquals(listOf(0L, 3L, 6L, 7L), progress)
+                assertEquals(7L, File(path).length())
+                DriverImportResult.Rejected(DriverArchiveError.INVALID_ZIP)
+            }
+            assertTrue(staged)
+        }
+    }
+
+    @Test
+    fun invalidProviderSizesDoNotReachStaging() = withCache { dir ->
         for (size in listOf(0L, DriverSources.MAX_ARCHIVE_BYTES + 1)) {
             val result = importDocument(dir, "test.zip", size, { error("must not open") }) { _, _ ->
                 error("must not stage")

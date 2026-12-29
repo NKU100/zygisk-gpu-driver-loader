@@ -1,5 +1,7 @@
 package io.github.nku100.webui.ui.screen.drivers
 
+import io.github.nku100.webui.data.DriverImportPhase
+import io.github.nku100.webui.data.DriverImportProgress
 import io.github.nku100.webui.data.DriverInfo
 import io.github.nku100.webui.data.DriverArchiveError
 import io.github.nku100.webui.data.ModuleConfig
@@ -11,6 +13,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DriversUiStateTest {
+    private val dialog = DriverImportUiState("driver.zip", DriverImportProgress(DriverImportPhase.SAVING))
+
     private val installed = DriverInfo("driver-a", "Driver A", "libvulkan.so", "arm64-v8a")
 
     @Test
@@ -133,32 +137,32 @@ class DriversUiStateTest {
 
     @Test
     fun repeatedImportKeepsSuccessFeedbackAfterListRefresh() {
-        val state = DriversUiState(drivers = listOf(installed), listStatus = DriverListStatus.FRESH)
+        val state = DriversUiState(importDialog = dialog, drivers = listOf(installed), listStatus = DriverListStatus.FRESH)
 
         val result = state.afterSuccessfulImport(installed).withVerifiedList(listOf(installed))
 
-        assertEquals(installed, result.importedDriver)
+        assertEquals(installed, result.importDialog?.driver)
         assertEquals(listOf(installed), result.drivers)
     }
 
     @Test
     fun failedImportClearsPreviousSuccessFeedback() {
-        val state = DriversUiState(drivers = listOf(installed), importedDriver = installed)
+        val state = DriversUiState(drivers = listOf(installed), importDialog = dialog.copy(driver = installed))
 
         val result = state.afterImportFailure(DriverArchiveError.INVALID_ZIP)
 
-        assertNull(result.importedDriver)
-        assertEquals(DriverArchiveError.INVALID_ZIP, result.importError)
+        assertNull(result.importDialog?.driver)
+        assertEquals(DriverArchiveError.INVALID_ZIP, result.importDialog?.error)
     }
 
     @Test
     fun failedImportKeepsTheInstalledList() {
-        val state = DriversUiState(drivers = listOf(installed), isBusy = true)
+        val state = DriversUiState(importDialog = dialog, drivers = listOf(installed), isBusy = true)
 
         val afterFailure = state.afterImportFailure(DriverArchiveError.INVALID_ZIP)
 
         assertEquals(listOf(installed), afterFailure.drivers)
-        assertEquals(DriverArchiveError.INVALID_ZIP, afterFailure.importError)
+        assertEquals(DriverArchiveError.INVALID_ZIP, afterFailure.importDialog?.error)
     }
 
     @Test
@@ -176,12 +180,12 @@ class DriversUiStateTest {
 
     @Test
     fun importShowsTheDriverWithoutOfferingRetryWhileRefreshing() {
-        val state = DriversUiState(listStatus = DriverListStatus.FRESH, isBusy = true)
+        val state = DriversUiState(importDialog = dialog, listStatus = DriverListStatus.FRESH, isBusy = true)
 
         val pending = state.afterSuccessfulImport(installed)
 
         assertEquals(listOf(installed), pending.drivers)
-        assertEquals(installed, pending.importedDriver)
+        assertEquals(installed, pending.importDialog?.driver)
         assertFalse(pending.canRetryList)
     }
 
@@ -200,13 +204,14 @@ class DriversUiStateTest {
     @Test
     fun successfulImportRemainsVisibleWhenFollowUpListReadFails() {
         val imported = DriverInfo("driver-b", "Driver B", "libb.so", "arm64-v8a", 1234, "abcdef")
-        val state = DriversUiState(drivers = listOf(installed), listStatus = DriverListStatus.FRESH)
+        val state = DriversUiState(importDialog = dialog, drivers = listOf(installed), listStatus = DriverListStatus.FRESH)
 
         val afterRefreshFailure = state.afterSuccessfulImport(imported).afterListFailure()
 
         assertEquals(listOf(installed, imported), afterRefreshFailure.drivers)
         assertEquals(DriverListStatus.STALE, afterRefreshFailure.listStatus)
-        assertNull(afterRefreshFailure.importError)
+        assertEquals(imported, afterRefreshFailure.importDialog?.driver)
+        assertNull(afterRefreshFailure.importDialog?.error)
         assertTrue(afterRefreshFailure.canRetryList)
     }
 

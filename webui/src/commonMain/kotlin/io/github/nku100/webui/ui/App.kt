@@ -95,7 +95,7 @@ fun App(viewModel: AppViewModel) {
             onRetryRepository = { container.driversController.retryDriverRepository(it) },
             onDownloadAsset = container.driversController::downloadDriverAsset,
             onCancelDownload = container.driversController::cancelDriverDownload,
-            onDismissDownload = container.driversController::dismissDriverDownload,
+            onDismissImport = container.driversController::dismissDriverImport,
         )
     }
     val logsActions = remember(container.logsController) {

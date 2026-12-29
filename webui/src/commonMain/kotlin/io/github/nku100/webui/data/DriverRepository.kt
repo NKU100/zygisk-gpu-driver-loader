@@ -61,17 +61,18 @@ object DriverRepository {
     internal suspend fun importDriverZip(
         path: String,
         fileName: String,
+        onProgress: (DriverImportProgress) -> Unit,
     ): DriverImportResult = importDriverArchive(
         path = path,
         operationNonce = nonce(),
         expectedSha256 = null,
         source = DriverImportSource(DriverImportSourceKind.LOCAL_ZIP, fileName = fileName),
+        onProgress = onProgress,
     )
 
     suspend fun downloadAndImportDriver(
         asset: DriverReleaseAsset,
-        onProgress: (DriverDownloadProgress) -> Unit,
-        onImporting: () -> Unit,
+        onProgress: (DriverImportProgress) -> Unit,
     ): DriverImportResult {
         if (asset.sizeBytes !in 1..DriverSources.MAX_ARCHIVE_BYTES ||
             !DriverSources.isTrustedDownloadUrl(asset.repository, asset.downloadUrl)) {
@@ -107,12 +108,11 @@ object DriverRepository {
                 if (bytes !in 0..asset.sizeBytes) {
                     return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
                 }
-                onProgress(DriverDownloadProgress(bytes, asset.sizeBytes))
+                onProgress(DriverImportProgress(DriverImportPhase.DOWNLOADING, bytes, asset.sizeBytes))
                 when (status) {
                     "DONE" -> {
                         downloadFinished = true
                         currentCoroutineContext().ensureActive()
-                        onImporting()
                         return importDriverArchive(
                             downloadPath,
                             operationNonce,
@@ -122,6 +122,7 @@ object DriverRepository {
                                 repository = asset.repository,
                                 releaseTag = asset.releaseTag,
                             ),
+                            onProgress,
                         )
                     }
                     "FAILED" -> {
@@ -150,12 +151,14 @@ object DriverRepository {
         operationNonce: String,
         expectedSha256: String?,
         source: DriverImportSource,
+        onProgress: (DriverImportProgress) -> Unit,
     ): DriverImportResult {
         val execute: RootCommand = PlatformBridge::execDriverImport
+        onProgress(DriverImportProgress(DriverImportPhase.EXTRACTING))
         return stageAndPublish(operationNonce, PlatformBridge.currentTimeMillis(), execute, source) { stageDir ->
             val downloaded = source.kind == DriverImportSourceKind.ONLINE_RELEASE
             withDriverStageIo(path, stageDir, downloaded, execute) { io ->
-                DriverStager.stage(io, stageDir.substringAfterLast('/'), expectedSha256) {}
+                DriverStager.stage(io, stageDir.substringAfterLast('/'), expectedSha256, onProgress)
             }
         }
     }

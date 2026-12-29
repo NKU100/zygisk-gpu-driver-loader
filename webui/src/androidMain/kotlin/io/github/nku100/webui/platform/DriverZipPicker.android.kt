@@ -26,11 +26,11 @@ internal actual fun rememberDriverZipPicker(onPicked: (PickedDriverZip) -> Unit)
     val currentOnPicked = rememberUpdatedState(onPicked)
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        currentOnPicked.value(PickedDriverZip { importZip ->
+        currentOnPicked.value(PickedDriverZip { onReading, importZip ->
             withContext(Dispatchers.IO) {
                 val resolver = context.contentResolver
                 val (name, size) = resolver.documentMetadata(uri)
-                importDocument(context.cacheDir, name, size, { resolver.openInputStream(uri) }, importZip)
+                importDocument(context.cacheDir, name, size, { resolver.openInputStream(uri) }, onReading, importZip)
             }
         })
     }
@@ -65,8 +65,10 @@ internal suspend fun importDocument(
     fileName: String,
     size: Long?,
     openStream: () -> InputStream?,
+    onReading: DriverZipReadProgress = { _, _, _ -> },
     importZip: DriverZipImporter,
 ): DriverImportResult {
+    onReading(fileName, 0L, size)
     val invalid = DriverImportResult.Rejected(DriverArchiveError.INVALID_ZIP)
     if (size != null && size !in 1..DriverSources.MAX_ARCHIVE_BYTES) return invalid
     val file = File.createTempFile("driver-", ".zip", cacheDir)
@@ -83,6 +85,7 @@ internal suspend fun importDocument(
                     copied += count
                     if (copied > (size ?: DriverSources.MAX_ARCHIVE_BYTES)) return invalid
                     output.write(buffer, 0, count)
+                    onReading(fileName, copied, size)
                 }
             }
         }

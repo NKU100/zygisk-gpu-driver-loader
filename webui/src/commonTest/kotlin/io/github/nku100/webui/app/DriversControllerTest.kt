@@ -5,6 +5,8 @@ import io.github.nku100.webui.data.ConfigRepository
 import io.github.nku100.webui.data.DriverArchiveError
 import io.github.nku100.webui.data.DriverDeleteOutcome
 import io.github.nku100.webui.data.DriverDeleteResult
+import io.github.nku100.webui.data.DriverImportPhase
+import io.github.nku100.webui.data.DriverImportProgress
 import io.github.nku100.webui.data.DriverImportResult
 import io.github.nku100.webui.data.DriverInfo
 import io.github.nku100.webui.data.DriverReleaseAsset
@@ -68,23 +70,32 @@ class DriversControllerTest {
             moduleController = createModuleController(files, ConfigRepository(files), this),
             scope = this,
             listInstalled = { listOf(installed) },
-            importZip = { path, name ->
+            importZip = { path, name, progress ->
                 assertEquals("/cache/temp.zip", path)
                 assertEquals("驱动 O'Brien.zip", name)
+                progress(DriverImportProgress(DriverImportPhase.EXTRACTING, 5, 10))
                 DriverImportResult.Accepted(installed)
             },
         )
         val copying = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val first = controller.importDriverZip { importZip ->
+        val first = controller.importDriverZip { report, importZip ->
+            report("驱动 O'Brien.zip", 13, null)
             copying.complete(Unit)
             release.await()
             importZip("/cache/temp.zip", "驱动 O'Brien.zip")
         }
+        assertTrue(controller.state.value.isBusy)
         copying.await()
+        val reading = controller.state.value.importDialog!!
+        assertEquals(DriverImportProgress(DriverImportPhase.READING, 13, null), reading.progress)
+        assertEquals("驱动 O'Brien.zip", reading.fileName)
+        assertFalse(reading.canCancel)
+        controller.dismissDriverImport()
+        assertEquals(reading, controller.state.value.importDialog)
         assertTrue(controller.state.value.isBusy)
         var secondCopyStarted = false
-        controller.importDriverZip {
+        controller.importDriverZip { _, _ ->
             secondCopyStarted = true
             DriverImportResult.Accepted(installed)
         }.join()
@@ -93,8 +104,12 @@ class DriversControllerTest {
         release.complete(Unit)
         first.join()
         assertFalse(controller.state.value.isBusy)
-        assertEquals(installed, controller.state.value.importedDriver)
+        assertEquals(installed, controller.state.value.importDialog?.driver)
         assertEquals(listOf(installed), controller.state.value.drivers)
+        controller.importDriverZip { _, _ -> error("Cannot replace a pending result") }.join()
+        assertEquals(installed, controller.state.value.importDialog?.driver)
+        controller.dismissDriverImport()
+        assertNull(controller.state.value.importDialog)
     }
 
     @Test
@@ -107,11 +122,12 @@ class DriversControllerTest {
         )
         controller.load()
         yield()
-        controller.importDriverZip { error("provider denied access") }.join()
-        assertEquals(DriverArchiveError.STORAGE_ERROR, controller.state.value.importError)
+        controller.importDriverZip { _, _ -> error("provider denied access") }.join()
+        assertEquals(DriverArchiveError.STORAGE_ERROR, controller.state.value.importDialog?.error)
         assertFalse(controller.state.value.isBusy)
+        controller.dismissDriverImport()
         val copying = CompletableDeferred<Unit>()
-        val job = controller.importDriverZip {
+        val job = controller.importDriverZip { _, _ ->
             copying.complete(Unit)
             awaitCancellation()
         }
@@ -119,7 +135,7 @@ class DriversControllerTest {
         job.cancel()
         job.join()
         assertFalse(controller.state.value.isBusy)
-        assertNull(controller.state.value.importError)
+        assertNull(controller.state.value.importDialog)
         assertEquals(listOf(installed), controller.state.value.drivers)
     }
 
@@ -146,6 +162,50 @@ class DriversControllerTest {
     }
 
     @Test
+    fun immediateCancellationReleasesDownload() = runTest {
+        val files = FakeFileStore()
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            downloadAndImport = { _, _ -> awaitCancellation() },
+        )
+        val asset = DriverReleaseAsset("example/drivers", "driver.zip", "https://example.org/driver.zip", 1024L, 1)
+        controller.downloadDriverAsset(asset)
+        assertTrue(controller.state.value.importDialog!!.canCancel)
+        controller.cancelDriverDownload()
+        yield()
+        assertNull(controller.state.value.importDialog)
+        assertFalse(controller.state.value.isBusy)
+    }
+
+    @Test
+    fun downloadCanOnlyBeCancelledBeforeExtractionAndFailureStaysUntilDismissed() = runTest {
+        val files = FakeFileStore()
+        val finish = CompletableDeferred<Unit>()
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            downloadAndImport = { _, progress ->
+                progress(DriverImportProgress(DriverImportPhase.EXTRACTING, 37, 70))
+                finish.await()
+                DriverImportResult.Rejected(DriverArchiveError.INVALID_ZIP)
+            },
+        )
+        controller.downloadDriverAsset(DriverReleaseAsset("test/repo", "driver.zip", "https://example.org/x.zip", 9, 1))
+        assertFalse(controller.state.value.importDialog!!.canCancel)
+        controller.cancelDriverDownload()
+        controller.dismissDriverImport()
+        finish.complete(Unit)
+        yield()
+        val dialog = controller.state.value.importDialog!!
+        assertEquals(DriverArchiveError.INVALID_ZIP, dialog.error)
+        assertEquals(37, dialog.progress.completedBytes)
+        assertFalse(controller.state.value.isBusy)
+        controller.dismissDriverImport()
+        assertNull(controller.state.value.importDialog)
+    }
+
+    @Test
     fun downloadOffersRetryOnlyAfterTheFollowUpReadFails() = runTest {
         val files = FakeFileStore()
         var read = CompletableDeferred<List<DriverInfo>>()
@@ -153,8 +213,8 @@ class DriversControllerTest {
             moduleController = createModuleController(files, ConfigRepository(files), this),
             scope = this,
             listInstalled = { read.await() },
-            downloadAndImport = { _, _, onImporting ->
-                onImporting()
+            downloadAndImport = { _, progress ->
+                progress(DriverImportProgress(DriverImportPhase.EXTRACTING))
                 DriverImportResult.Accepted(installed)
             },
         )
@@ -164,8 +224,9 @@ class DriversControllerTest {
         yield()
         val pending = controller.state.value
         assertTrue(pending.isBusy)
-        assertNull(pending.download)
-        assertEquals(installed, pending.importedDriver)
+        assertFalse(pending.importDialog!!.canCancel)
+        controller.cancelDriverDownload()
+        assertEquals(installed, pending.importDialog?.driver)
         assertEquals(listOf(installed), pending.drivers)
         assertFalse(pending.canRetryList)
 

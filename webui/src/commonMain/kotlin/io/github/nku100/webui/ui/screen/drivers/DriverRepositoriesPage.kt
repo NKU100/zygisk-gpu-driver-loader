@@ -35,7 +35,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,7 +66,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.nku100.webui.data.DriverArchiveError
 import io.github.nku100.webui.data.DriverRelease
 import io.github.nku100.webui.data.DriverReleaseAsset
 import io.github.nku100.webui.data.DriverSources
@@ -120,8 +118,6 @@ fun DriverRepositoriesPage(
     var addRepositoryInput by remember { mutableStateOf("") }
     var confirmDeleteRepository by remember { mutableStateOf<String?>(null) }
     var sourceActionBusy by remember { mutableStateOf(false) }
-    var downloadWasActive by remember { mutableStateOf(false) }
-    var downloadSucceeded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val expandedRepositoryKey = state.expandedRepository?.let(DriverSources::identity)
     val releaseHeights = remember { mutableStateMapOf<String, Int>() }
@@ -134,16 +130,6 @@ fun DriverRepositoriesPage(
         releaseHeights = releaseHeights,
         releaseNotesExpanded = releaseNotesExpanded,
     )
-
-    LaunchedEffect(state.download, state.importedDriver) {
-        if (state.download != null) {
-            downloadWasActive = true
-            downloadSucceeded = false
-        } else if (downloadWasActive) {
-            downloadSucceeded = state.importedDriver != null
-            downloadWasActive = false
-        }
-    }
 
     Scaffold(
         topBar = {
@@ -213,15 +199,6 @@ fun DriverRepositoriesPage(
                             modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                             color = colorScheme.error,
                         )
-                    }
-                }
-                if (downloadSucceeded) {
-                    state.importedDriver?.let { driver ->
-                        item {
-                            DriverStatusText(
-                                stringResource(Res.string.driver_import_success, driver.name),
-                            )
-                        }
                     }
                 }
                 state.repositories.forEachIndexed { repositoryIndex, repository ->
@@ -522,83 +499,11 @@ fun DriverRepositoriesPage(
                 }
             }
 
-            state.download?.let { download ->
-                OverlayDialog(
-                    title = stringResource(Res.string.driver_download_title),
-                    show = true,
-                    onDismissRequest = {
-                        if (!download.isImporting) {
-                            if (download.error == null) actions.onCancelDownload()
-                            else actions.onDismissDownload()
-                        }
-                    },
-                ) {
-                    OverlayBackHandler {
-                        if (!download.isImporting) {
-                            if (download.error == null) actions.onCancelDownload()
-                            else actions.onDismissDownload()
-                        }
-                    }
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(download.asset.name, fontSize = 13.sp)
-                        Spacer(Modifier.height(12.dp))
-                        when {
-                            download.error != null -> Text(
-                                downloadErrorText(download.error),
-                                color = colorScheme.error,
-                            )
-                            download.isImporting -> {
-                                InfiniteProgressIndicator()
-                                Text(
-                                    stringResource(Res.string.driver_download_validating),
-                                    modifier = Modifier.padding(top = 8.dp),
-                                    color = colorScheme.onSurfaceVariantSummary,
-                                )
-                            }
-                            else -> {
-                                val fraction = if (download.totalBytes > 0) {
-                                    (download.downloadedBytes.toFloat() / download.totalBytes.toFloat())
-                                        .coerceIn(0f, 1f)
-                                } else {
-                                    0f
-                                }
-                                LinearProgressIndicator(
-                                    progress = { fraction },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = colorScheme.primary,
-                                    trackColor = colorScheme.surfaceContainerHigh,
-                                )
-                                Text(
-                                    stringResource(
-                                        Res.string.driver_download_progress,
-                                        formatDriverBytes(download.downloadedBytes),
-                                        formatDriverBytes(download.totalBytes),
-                                    ),
-                                    modifier = Modifier.padding(top = 8.dp),
-                                    color = colorScheme.onSurfaceVariantSummary,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.End,
-                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                        ) {
-                            DriverTextActionButton(
-                                text = stringResource(
-                                    if (download.error == null) Res.string.driver_download_cancel
-                                    else Res.string.driver_download_close,
-                                ),
-                                enabled = !download.isImporting,
-                                onClick = {
-                                    if (download.error == null) actions.onCancelDownload()
-                                    else actions.onDismissDownload()
-                                },
-                            )
-                        }
-                    }
-                }
-            }
+            DriverImportDialog(
+                state = state.importDialog?.takeIf { it.asset != null },
+                actions = actions,
+                backdrop = blurBackdrop,
+            )
         }
     }
 }
@@ -1140,12 +1045,6 @@ private fun sourceActionErrorText(error: DriverSourceActionError): String = when
     DriverSourceActionError.INVALID_REPOSITORY -> stringResource(Res.string.driver_invalid_repository)
     DriverSourceActionError.REPOSITORY_EXISTS -> stringResource(Res.string.driver_repository_exists)
     DriverSourceActionError.SAVE_FAILED -> stringResource(Res.string.driver_repository_save_failed)
-}
-
-@Composable
-private fun downloadErrorText(error: DriverArchiveError): String = when (error) {
-    DriverArchiveError.TRANSFER_FAILED -> stringResource(Res.string.driver_download_failed)
-    else -> importErrorText(error)
 }
 
 private fun formatDriverBytes(bytes: Long): String = when {

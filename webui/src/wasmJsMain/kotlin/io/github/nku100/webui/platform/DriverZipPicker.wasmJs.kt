@@ -11,18 +11,19 @@ import io.github.nku100.webui.data.DriverSources
 import kotlin.js.JsException
 import kotlin.js.Promise
 import kotlin.random.Random
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.await
-import kotlinx.coroutines.yield
+import kotlin.time.TimeSource
 
 @Composable
 internal actual fun rememberDriverZipPicker(onPicked: (PickedDriverZip) -> Unit): () -> Unit {
     val currentOnPicked = rememberUpdatedState(onPicked)
     val input = remember {
         createZipInput { file, name, size ->
-            currentOnPicked.value(PickedDriverZip { importZip ->
+            currentOnPicked.value(PickedDriverZip { onReading, importZip ->
                 try {
-                    importWebFile(file, name, size.toLong(), importZip)
+                    importWebFile(file, name, size.toLong(), onReading, importZip)
                 } catch (_: JsException) {
                     DriverImportResult.Rejected(DriverArchiveError.STORAGE_ERROR)
                 }
@@ -41,8 +42,10 @@ private suspend fun importWebFile(
     file: JsAny,
     name: String,
     size: Long,
+    onReading: DriverZipReadProgress,
     importZip: DriverZipImporter,
 ): DriverImportResult {
+    onReading(name, 0L, size)
     if (size !in 1..DriverSources.MAX_ARCHIVE_BYTES) {
         return DriverImportResult.Rejected(DriverArchiveError.INVALID_ZIP)
     }
@@ -52,8 +55,12 @@ private suspend fun importWebFile(
     if (!createZipFile(bridge, directory, path)) return DriverImportResult.Rejected(DriverArchiveError.STORAGE_ERROR)
     try {
         val reader = zipReader(file)
+        val scheduler = WebViewIoScheduler()
         try {
-            writeBase64Chunks(WebViewFileOutput, path, afterChunk = { yield() }) {
+            writeBase64Chunks(WebViewFileOutput, path, afterChunk = {
+                onReading(name, writtenBytes(reader).toLong(), size)
+                scheduler.yieldIfNeeded()
+            }) {
                 nextZipChunk(reader).await<JsString?>()?.toString()
             }
         } finally {
@@ -62,8 +69,8 @@ private suspend fun importWebFile(
         return importZip(path, name)
     } finally {
         // A cleanup error cannot undo a driver already published to the index.
-        runCatching { PlatformBridge.deleteFile(path) }.getOrElse { failure ->
-            if (failure is CancellationException) throw failure
+        withContext(NonCancellable) {
+            runCatching { PlatformBridge.deleteFile(path) }
         }
     }
 }
@@ -113,6 +120,7 @@ private external fun createZipFile(bridge: JsAny, directory: String, path: Strin
         return btoa(binary);
     }
     return {
+        get written() { return copied - chunk.length; },
         async next() {
             let used = 0;
             while (used < buffer.length) {
@@ -138,6 +146,9 @@ private external fun createZipFile(bridge: JsAny, directory: String, path: Strin
 }
 """)
 private external fun zipReader(file: JsAny): JsAny
+
+@JsFun("(reader) => reader.written")
+private external fun writtenBytes(reader: JsAny): Double
 
 @JsFun("(reader) => reader.next()")
 private external fun nextZipChunk(reader: JsAny): Promise<JsString?>

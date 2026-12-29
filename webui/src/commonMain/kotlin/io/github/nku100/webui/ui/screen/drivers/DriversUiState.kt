@@ -3,6 +3,8 @@ package io.github.nku100.webui.ui.screen.drivers
 import androidx.compose.runtime.Immutable
 import io.github.nku100.webui.data.DriverArchiveError
 import io.github.nku100.webui.data.DriverDeleteResult
+import io.github.nku100.webui.data.DriverImportPhase
+import io.github.nku100.webui.data.DriverImportProgress
 import io.github.nku100.webui.data.DriverInfo
 import io.github.nku100.webui.data.DriverRelease
 import io.github.nku100.webui.data.DriverReleaseAsset
@@ -41,7 +43,7 @@ data class DriversActions(
     val onRetryRepository: (String) -> Unit = {},
     val onDownloadAsset: (DriverReleaseAsset) -> Unit = {},
     val onCancelDownload: () -> Unit = {},
-    val onDismissDownload: () -> Unit = {},
+    val onDismissImport: () -> Unit = {},
 )
 
 @Immutable
@@ -53,13 +55,18 @@ data class DriverRepositoryReleases(
 )
 
 @Immutable
-data class DriverDownloadUiState(
-    val asset: DriverReleaseAsset,
-    val downloadedBytes: Long = 0,
-    val totalBytes: Long = asset.sizeBytes,
-    val isImporting: Boolean = false,
+data class DriverImportUiState(
+    val fileName: String,
+    val progress: DriverImportProgress,
+    val asset: DriverReleaseAsset? = null,
+    val driver: DriverInfo? = null,
     val error: DriverArchiveError? = null,
-)
+    val cancelling: Boolean = false,
+) {
+    val isFinished: Boolean get() = driver != null || error != null
+    val canCancel: Boolean get() =
+        asset != null && progress.phase == DriverImportPhase.DOWNLOADING && !isFinished && !cancelling
+}
 
 @Immutable
 data class DriversUiState(
@@ -67,15 +74,13 @@ data class DriversUiState(
     val sortConfig: DriverSortConfig = DriverSortConfig(),
     val isBusy: Boolean = false,
     val listStatus: DriverListStatus = DriverListStatus.LOADING,
-    val importError: DriverArchiveError? = null,
-    val importedDriver: DriverInfo? = null,
+    val importDialog: DriverImportUiState? = null,
     val deleteError: DriverDeleteResult? = null,
     val deleteResetCount: Int = 0,
     val repositories: List<String> = DriverSources.defaults,
     val expandedRepository: String? = null,
     val repositoryReleases: Map<String, DriverRepositoryReleases> = emptyMap(),
     val sourceActionError: DriverSourceActionError? = null,
-    val download: DriverDownloadUiState? = null,
 ) {
     val showEmptyState: Boolean get() = listStatus == DriverListStatus.FRESH && drivers.isEmpty()
     val canRetryList: Boolean get() = listStatus == DriverListStatus.UNAVAILABLE || listStatus == DriverListStatus.STALE
@@ -83,7 +88,8 @@ data class DriversUiState(
     fun isBound(driverId: String, config: ModuleConfig): Boolean =
         config.packageSettings.values.any { it.driverId == driverId }
 
-    fun afterImportFailure(error: DriverArchiveError): DriversUiState = copy(importError = error, importedDriver = null)
+    fun afterImportFailure(error: DriverArchiveError): DriversUiState =
+        copy(importDialog = importDialog?.copy(error = error, driver = null))
 
     fun withVerifiedList(installed: List<DriverInfo>): DriversUiState =
         copy(drivers = installed, listStatus = DriverListStatus.FRESH)
@@ -96,8 +102,7 @@ data class DriversUiState(
     fun afterSuccessfulImport(driver: DriverInfo): DriversUiState = copy(
         drivers = drivers.filterNot { it.driverId == driver.driverId } + driver,
         listStatus = DriverListStatus.REFRESHING,
-        importError = null,
-        importedDriver = driver,
+        importDialog = importDialog?.copy(driver = driver, error = null),
     )
 
     fun afterSuccessfulDelete(driverId: String): DriversUiState = copy(

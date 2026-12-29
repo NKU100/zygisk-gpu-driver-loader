@@ -3,7 +3,8 @@ package io.github.nku100.webui.app
 import io.github.nku100.webui.data.DriverArchiveError
 import io.github.nku100.webui.data.DriverDeleteOutcome
 import io.github.nku100.webui.data.DriverDeleteResult
-import io.github.nku100.webui.data.DriverDownloadProgress
+import io.github.nku100.webui.data.DriverImportPhase
+import io.github.nku100.webui.data.DriverImportProgress
 import io.github.nku100.webui.data.DriverImportResult
 import io.github.nku100.webui.data.DriverInfo
 import io.github.nku100.webui.data.DriverRelease
@@ -14,7 +15,7 @@ import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.platform.PickedDriverZip
 import io.github.nku100.webui.platform.awaitNextFrame
 import io.github.nku100.webui.ui.screen.drivers.DriverAppsDraft
-import io.github.nku100.webui.ui.screen.drivers.DriverDownloadUiState
+import io.github.nku100.webui.ui.screen.drivers.DriverImportUiState
 import io.github.nku100.webui.ui.screen.drivers.DriverRepositoryReleases
 import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
@@ -28,21 +29,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 class DriversController(
     private val moduleController: ModuleController,
     private val scope: CoroutineScope,
     private val listInstalled: suspend () -> List<DriverInfo> = DriverRepository::listDrivers,
-    private val importZip: suspend (String, String) -> DriverImportResult = DriverRepository::importDriverZip,
+    private val importZip: suspend (
+        String, String, (DriverImportProgress) -> Unit,
+    ) -> DriverImportResult = DriverRepository::importDriverZip,
     private val deleteInstalled: suspend (String, Boolean) -> DriverDeleteOutcome = DriverRepository::deleteDriver,
     private val downloadAndImport: suspend (
         DriverReleaseAsset,
-        (DriverDownloadProgress) -> Unit,
-        () -> Unit,
-    ) -> DriverImportResult = { asset, onProgress, onImporting ->
-        DriverRepository.downloadAndImportDriver(asset, onProgress, onImporting)
-    },
+        (DriverImportProgress) -> Unit,
+    ) -> DriverImportResult = DriverRepository::downloadAndImportDriver,
     private val fetchReleases: suspend (String) -> List<DriverRelease> = DriverSources::fetchReleases,
 ) {
     private val _state = MutableStateFlow(DriversUiState())
@@ -83,18 +84,43 @@ class DriversController(
         }
     }
 
-    internal fun importDriverZip(zip: PickedDriverZip): Job = scope.launch {
-        if (_state.value.isBusy) return@launch
-        _state.update {
-            it.copy(
-                isBusy = true,
-                importError = null,
-                importedDriver = null,
-                deleteError = null,
-            )
+    internal fun importDriverZip(zip: PickedDriverZip): Job =
+        startImport(DriverImportUiState("", DriverImportProgress(DriverImportPhase.READING))) {
+            zip.importWith({ name, completed, total ->
+                updateProgress(DriverImportProgress(DriverImportPhase.READING, completed, total), name)
+            }) { path, name -> importZip(path, name) { updateProgress(it) } }
         }
+
+    fun downloadDriverAsset(asset: DriverReleaseAsset) {
+        val initial = DriverImportProgress(DriverImportPhase.DOWNLOADING, totalBytes = asset.sizeBytes)
+        startImport(DriverImportUiState(asset.name, initial, asset)) {
+            downloadAndImport(asset) { updateProgress(it) }
+        }
+    }
+
+    private fun startImport(
+        dialog: DriverImportUiState,
+        performImport: suspend () -> DriverImportResult,
+    ): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        // Reserve the dialog before copying. Even immediate cancellation must run the finally block.
+        while (true) {
+            val current = _state.value
+            if (current.isBusy || current.importDialog != null) return@launch
+            val pending = current.copy(isBusy = true, importDialog = dialog, deleteError = null)
+            if (_state.compareAndSet(current, pending)) break
+        }
+        if (dialog.asset != null) driverDownloadJob = coroutineContext.job
         try {
-            when (val result = zip.importWith(importZip)) {
+            val result = try {
+                performImport()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                DriverImportResult.Rejected(
+                    if (dialog.asset == null) DriverArchiveError.STORAGE_ERROR else DriverArchiveError.TRANSFER_FAILED,
+                )
+            }
+            when (result) {
                 is DriverImportResult.Accepted -> {
                     _state.update { it.afterSuccessfulImport(result.driver) }
                     refreshDriverList()
@@ -103,25 +129,38 @@ class DriversController(
                     _state.update { it.afterImportFailure(result.error) }
                 }
             }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            _state.update { it.afterImportFailure(DriverArchiveError.STORAGE_ERROR) }
         } finally {
-            _state.update { it.copy(isBusy = false) }
+            driverDownloadJob = null
+            _state.update { it.copy(isBusy = false, importDialog = it.importDialog?.takeIf { dialog -> dialog.isFinished }) }
         }
+    }
+
+    private fun updateProgress(progress: DriverImportProgress, fileName: String? = null) {
+        _state.update { state ->
+            val dialog = state.importDialog ?: return@update state
+            state.copy(importDialog = dialog.copy(fileName = fileName ?: dialog.fileName, progress = progress))
+        }
+    }
+
+    fun cancelDriverDownload() {
+        val dialog = _state.value.importDialog ?: return
+        if (!dialog.canCancel) return
+        _state.update { it.copy(importDialog = dialog.copy(cancelling = true)) }
+        driverDownloadJob?.cancel()
+    }
+
+    fun dismissDriverImport() {
+        _state.update { if (it.importDialog?.isFinished == true) it.copy(importDialog = null) else it }
     }
 
     fun deleteDriver(driverId: String, resetBindings: Boolean = false): Job = scope.launch {
         val current = _state.value
-        if (current.isBusy || (!resetBindings && current.isBound(driverId, moduleController.state.value.config))) {
+        if (current.isBusy || current.importDialog != null || (!resetBindings && current.isBound(driverId, moduleController.state.value.config))) {
             return@launch
         }
         _state.update {
             it.copy(
                 isBusy = true,
-                importError = null,
-                importedDriver = null,
                 deleteError = null,
                 deleteResetCount = 0,
             )
@@ -276,82 +315,6 @@ class DriversController(
             )
         }
         loadDriverRepositoryReleases(normalized, key)
-    }
-
-    fun downloadDriverAsset(asset: DriverReleaseAsset) {
-        if (_state.value.isBusy || driverDownloadJob?.isActive == true) return
-        _state.update {
-            it.copy(
-                isBusy = true,
-                importError = null,
-                importedDriver = null,
-                download = DriverDownloadUiState(asset = asset),
-            )
-        }
-        driverDownloadJob = scope.launch {
-            try {
-                when (
-                    val result = downloadAndImport(
-                        asset,
-                        ::updateDriverDownloadProgress,
-                    ) {
-                        _state.update { state ->
-                            state.copy(
-                                download = state.download?.copy(isImporting = true),
-                            )
-                        }
-                    }
-                ) {
-                    is DriverImportResult.Accepted -> {
-                        _state.update { it.afterSuccessfulImport(result.driver).copy(download = null) }
-                        refreshDriverList()
-                    }
-                    is DriverImportResult.Rejected -> _state.update { state ->
-                        state.copy(
-                            download = state.download?.copy(
-                                error = result.error,
-                                isImporting = false,
-                            ),
-                        )
-                    }
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                _state.update { state ->
-                    state.copy(
-                        download = state.download?.copy(
-                            error = DriverArchiveError.TRANSFER_FAILED,
-                            isImporting = false,
-                        ),
-                    )
-                }
-            } finally {
-                _state.update { it.copy(isBusy = false) }
-                driverDownloadJob = null
-            }
-        }
-    }
-
-    private fun updateDriverDownloadProgress(progress: DriverDownloadProgress) {
-        _state.update { state ->
-            state.copy(
-                download = state.download?.copy(
-                    downloadedBytes = progress.downloadedBytes,
-                    totalBytes = progress.totalBytes,
-                ),
-            )
-        }
-    }
-
-    fun cancelDriverDownload() {
-        if (_state.value.download?.isImporting == true) return
-        driverDownloadJob?.cancel()
-        _state.update { it.copy(download = null) }
-    }
-
-    fun dismissDriverDownload() {
-        _state.update { it.copy(download = null) }
     }
 
     fun refreshDrivers(): Job = scope.launch {

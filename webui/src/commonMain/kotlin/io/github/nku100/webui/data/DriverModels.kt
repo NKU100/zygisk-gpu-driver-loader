@@ -56,8 +56,6 @@ data class DriverFileInfo(
     val isSymbolicLink: Boolean = false,
 )
 
-data class DriverDownloadProgress(val downloadedBytes: Long, val totalBytes: Long)
-
 enum class DriverImportPhase { READING, DOWNLOADING, EXTRACTING, SAVING }
 
 data class DriverImportProgress(
