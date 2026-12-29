@@ -5,14 +5,22 @@ internal class Sha256 {
     private val state = intArrayOf(0x6a09e667, 0xbb67ae85.toInt(), 0x3c6ef372, 0xa54ff53a.toInt(),
         0x510e527f, 0x9b05688c.toInt(), 0x1f83d9ab, 0x5be0cd19)
     private val block = ByteArray(64)
+    private val words = IntArray(64)
     private var used = 0
     private var length = 0L
 
-    fun update(bytes: ByteArray, count: Int = bytes.size) {
+    fun update(bytes: ByteArray) = update(bytes, bytes.size)
+
+    fun update(bytes: ByteArray, count: Int) {
         require(count in 0..bytes.size)
         length += count
         var offset = 0
         while (offset < count) {
+            if (used == 0 && count - offset >= 64) {
+                compress(bytes, offset)
+                offset += 64
+                continue
+            }
             val take = minOf(64 - used, count - offset)
             bytes.copyInto(block, used, offset, offset + take)
             used += take
@@ -38,13 +46,12 @@ internal class Sha256 {
         return state.joinToString("") { word -> word.toUInt().toString(16).padStart(8, '0') }
     }
 
-    private fun compress() {
-        val words = IntArray(64)
+    private fun compress(input: ByteArray = block, start: Int = 0) {
         for (i in 0 until 16) {
-            val j = i * 4
-            words[i] = ((block[j].toInt() and 255) shl 24) or
-                ((block[j + 1].toInt() and 255) shl 16) or
-                ((block[j + 2].toInt() and 255) shl 8) or (block[j + 3].toInt() and 255)
+            val j = start + i * 4
+            words[i] = ((input[j].toInt() and 255) shl 24) or
+                ((input[j + 1].toInt() and 255) shl 16) or
+                ((input[j + 2].toInt() and 255) shl 8) or (input[j + 3].toInt() and 255)
         }
         for (i in 16 until 64) {
             val x = words[i - 15]

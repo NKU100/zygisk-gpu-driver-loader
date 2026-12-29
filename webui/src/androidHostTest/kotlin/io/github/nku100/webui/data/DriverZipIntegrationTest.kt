@@ -2,86 +2,160 @@ package io.github.nku100.webui.data
 
 import io.github.nku100.webui.ModuleInfo
 import io.github.nku100.webui.platform.ShellResult
-import kotlinx.coroutines.runBlocking
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class DriverZipIntegrationTest {
     @Test
-    fun failedRootWriteRemovesStageWithoutChangingIndex() = runBlocking {
-        val sandbox = Files.createTempDirectory("gpu-failed-import-").toFile()
-        val target = File(sandbox, "drivers").apply { mkdir() }
-        val index = File(target, "index.json").apply { writeText("[]") }
-        val root = "/data/adb/${ModuleInfo.MODULE_ID}/drivers"
-        val stageName = ".stage-aabbccdd"
-        val stage = File(target, stageName).apply { mkdir() }
-        val meta = "{\"libraryName\":\"libtest.so\",\"abi\":\"arm64-v8a\"}".encodeToByteArray()
-        val library = arm64ElfHeader()
-        File(stage, "meta.json").writeBytes(meta)
-        File(stage, "libtest.so").writeBytes(library)
-        try {
-            val execute: RootCommand = { command ->
-                val injected = if (command.contains("sha256sum") && command.contains("libtest.so"))
-                    "$command; exit 9" else command
-                val process = ProcessBuilder("/bin/sh", "-c", injected.replace(root, target.absolutePath))
-                    .redirectErrorStream(true).start()
-                val output = process.inputStream.bufferedReader().readText()
-                ShellResult(process.waitFor(), output, "")
-            }
-            val staged = DriverStagedImport("b".repeat(64),
-                listOf(DriverFileInfo("meta.json", true), DriverFileInfo("libtest.so", true)),
-                DriverRepository.parseMeta(meta.decodeToString()),
-                mapOf("meta.json" to Sha256.digestHex(meta), "libtest.so" to Sha256.digestHex(library)), stageName)
-            val result = DriverRepository.publishStaged(staged, 1L, execute)
-            assertEquals(DriverArchiveError.STORAGE_ERROR, assertIs<DriverImportResult.Rejected>(result).error)
-            assertEquals("[]", index.readText())
-            assertEquals(listOf("index.json"), target.listFiles()!!.map { it.name })
-        } finally {
-            sandbox.deleteRecursively()
+    fun stagesPublishesAndReimportsWithoutReplacingFilesOrProvenance() = runBlocking {
+        sandbox {
+            val first = assertIs<DriverImportResult.Accepted>(importArchive()).driver
+            verifyPublished(first)
+            val indexBytes = index.readBytes()
+            val repeated = assertIs<DriverImportResult.Accepted>(
+                importArchive(time = 2L, source = DriverImportSource(DriverImportSourceKind.ONLINE_RELEASE, "owner/repo", "v2")),
+            )
+            assertEquals(first, repeated.driver)
+            assertContentEquals(indexBytes, index.readBytes())
+            assertEquals(1L, first.importedAtEpochMillis)
+            assertEquals("source name.zip", first.source.fileName)
+            assertTrue(commands.none { "dalvikvm" in it || "DriverHelper" in it || "source name.zip" in it })
+            assertFalse(commands.any { "base64 -d" in it && ".stage-" in it })
+            val installed = File(root, first.driverId + "/libtest.so")
+            installed.appendText("changed")
+            val rejected = assertIs<DriverImportResult.Rejected>(importArchive())
+            assertEquals(DriverArchiveError.STORAGE_ERROR, rejected.error)
+            assertTrue(installed.readBytes().takeLast(7).toByteArray().decodeToString() == "changed")
+            assertContentEquals(indexBytes, index.readBytes())
+            assertClean()
         }
     }
 
     @Test
-    fun batchesRootWritesWithoutChangingPublishedBytes() = runBlocking {
-        val sandbox = Files.createTempDirectory("gpu-batched-import-").toFile()
-        val target = File(sandbox, "drivers")
-        val root = "/data/adb/${ModuleInfo.MODULE_ID}/drivers"
-        val library = ByteArray(12 * 12288 + 17) { (it * 37).toByte() }
-        byteArrayOf(0x7f, 0x45, 0x4c, 0x46, 2, 1, 1).copyInto(library)
-        library[16] = 3; library[17] = 0
-        library[18] = 183.toByte(); library[19] = 0
-        byteArrayOf(1, 0, 0, 0).copyInto(library, 20)
-        library[52] = 64; library[53] = 0
-        val meta = "{\"libraryName\":\"libtest.so\",\"abi\":\"arm64-v8a\"}".encodeToByteArray()
-        val stageName = ".stage-11223344"
-        val stage = File(target, stageName).apply { mkdirs() }
-        File(stage, "meta.json").writeBytes(meta)
-        File(stage, "libtest.so").writeBytes(library)
-        val commands = mutableListOf<String>()
-        try {
-            val execute: RootCommand = { command ->
-                commands += command
-                val process = ProcessBuilder("/bin/sh", "-c", command.replace(root, target.absolutePath))
-                    .redirectErrorStream(true).start()
-                val output = process.inputStream.bufferedReader().readText()
-                ShellResult(process.waitFor(), output, "")
+    fun verifiesEachStagedLibraryInOneRootCallBeforePublishing() = runBlocking {
+        sandbox {
+            assertIs<DriverImportResult.Accepted>(importArchive())
+            val calls = commands.filter { ".stage-" in it && "libtest.so" in it && "chown " !in it }
+            assertEquals(1, calls.size)
+            val call = calls.single()
+            assertTrue(listOf("test -f", "test ! -L", "sha256sum", "od -An").all { it in call })
+        }
+    }
+
+    @Test
+    fun duplicateMayFillMissingSourceWithoutChangingTime() = runBlocking {
+        sandbox {
+            val anonymous = assertIs<DriverImportResult.Accepted>(importArchive(source = DriverImportSource())).driver
+            assertEquals(DriverImportSourceKind.UNKNOWN, anonymous.source.kind)
+            val updated = assertIs<DriverImportResult.Accepted>(importArchive(time = 999L)).driver
+            assertEquals(anonymous.driverId, updated.driverId)
+            assertEquals(anonymous.importedAtEpochMillis, updated.importedAtEpochMillis)
+            assertEquals("source name.zip", updated.source.fileName)
+            assertEquals(updated, DriverRepository.readIndex(execute).single().info())
+            assertClean()
+        }
+    }
+
+    @Test
+    fun noOwnershipOnStageCollisionOrSymlinkedRoot() = runBlocking {
+        sandbox {
+            val kept = File(stage, "other").apply { checkNotNull(parentFile).mkdirs(); writeText("keep") }
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertEquals("keep", kept.readText())
+            assertTrue(stage.renameTo(File(temp, "other")))
+            Files.createSymbolicLink(stage.toPath(), File(temp, "other").toPath())
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertTrue(Files.isSymbolicLink(stage.toPath()))
+            assertTrue(stage.delete())
+            assertTrue(root.delete())
+            Files.createSymbolicLink(root.toPath(), File(temp, "other").toPath())
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertEquals("keep", File(root, "other").readText())
+            assertEquals(3, commands.size)
+        }
+    }
+
+    @Test
+    fun cancellationAndInvalidDigestLeaveExistingIndexAndNoTemporaryFiles() = runBlocking {
+        sandbox {
+            index.writeText("[]")
+            assertFailsWith<CancellationException> {
+                importArchive(onProgress = { if (it.completedBytes > 0) throw CancellationException("mid-entry") })
             }
-            val staged = DriverStagedImport("a".repeat(64),
-                listOf(DriverFileInfo("meta.json", true), DriverFileInfo("libtest.so", true)),
-                DriverRepository.parseMeta(meta.decodeToString()),
-                mapOf("meta.json" to Sha256.digestHex(meta), "libtest.so" to Sha256.digestHex(library)), stageName)
-            val result = DriverRepository.publishStaged(staged, 1L, execute)
-            val accepted = assertIs<DriverImportResult.Accepted>(result)
-            assertContentEquals(library, File(target, "${accepted.driver.driverId}/libtest.so").readBytes())
-            assertEquals(0, commands.count { it.contains("base64 -d") && it.contains(".stage-") })
-        } finally {
-            sandbox.deleteRecursively()
+            assertClean()
+            assertFailsWith<CancellationException> {
+                DriverRepository.stageAndPublish("abc", 1L, execute, DriverImportSource()) {
+                    throw CancellationException("before staging")
+                }
+            }
+            val rejected = assertIs<DriverImportResult.Rejected>(importArchive(hash = "0".repeat(64)))
+            assertEquals(DriverArchiveError.INVALID_ARCHIVE_HASH, rejected.error)
+            assertEquals("[]", index.readText())
+            assertClean()
+        }
+    }
+
+    @Test
+    fun failedCopyTimeoutAndIndexReplacementDoNotPublish() = runBlocking {
+        for (failure in listOf("copy", "timeout", "index")) sandbox {
+            index.writeText("[]")
+            var injected = false
+            intercept = { command ->
+                if ((failure == "copy" && "chown 0:0" in command) ||
+                    (failure == "timeout" && "sha256sum" in command) ||
+                    (failure == "index" && command.startsWith("mv ") && "index.json" in command)
+                ) {
+                    injected = true
+                    if (failure == "copy") File(stage, "partial").writeText("no space")
+                    ShellResult(if (failure == "timeout") -1 else 9, "", failure)
+                } else null
+            }
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertTrue(injected)
+            assertEquals("[]", index.readText())
+            assertEquals(listOf("index.json"), root.listFiles()!!.map { it.name })
+            assertClean()
+        }
+    }
+
+    @Test
+    fun detectsChangesAfterBatchCopyBeforePublishing() = runBlocking {
+        sandbox {
+            index.writeText("[]")
+            intercept = { command ->
+                if ("sha256sum" in command && "libtest.so" in command) File(stage, "libtest.so").appendText("changed")
+                null
+            }
+            assertRejected(DriverArchiveError.TRANSFER_FAILED)
+            assertEquals("[]", index.readText())
+            assertClean()
+        }
+    }
+
+    @Test
+    fun cleanupFailureCannotRejectACommittedImport() = runBlocking {
+        sandbox {
+            intercept = { command ->
+                if (command.startsWith("rm -") && index.exists()) error("cleanup failed")
+                null
+            }
+            val accepted = assertIs<DriverImportResult.Accepted>(importArchive())
+            verifyPublished(accepted.driver)
+            assertClean()
         }
     }
 
@@ -89,42 +163,96 @@ class DriverZipIntegrationTest {
     fun importsOriginalArchivesThroughProductionPublisher() = runBlocking {
         val supplied = System.getenv("GPU_DRIVER_TEST_ZIPS")
         assumeTrue("Provide local driver ZIP paths to run the opt-in integration test", !supplied.isNullOrBlank())
-        val root = "/data/adb/${ModuleInfo.MODULE_ID}/drivers"
-        for (path in supplied!!.split(File.pathSeparator)) {
-            val archive = File(path)
-            val sandbox = Files.createTempDirectory("gpu-zip-import-").toFile()
-            val target = File(sandbox, "drivers")
-            val execute: RootCommand = { command ->
-                val process = ProcessBuilder("/bin/sh", "-c", command.replace(root, target.absolutePath))
-                    .redirectErrorStream(true).start()
-                val output = process.inputStream.bufferedReader().readText()
+        for (path in supplied!!.split(File.pathSeparator)) sandbox(File(path)) {
+            val accepted = assertIs<DriverImportResult.Accepted>(importArchive(), path)
+            verifyPublished(accepted.driver)
+            assertClean()
+            println("Verified original ZIP $path with driver ID " + accepted.driver.driverId)
+        }
+    }
+
+    private suspend fun sandbox(original: File? = null, block: suspend Sandbox.() -> Unit) {
+        val temp = Files.createTempDirectory("driver-import-").toFile().canonicalFile
+        try {
+            Sandbox(temp, original).block()
+        } finally {
+            if (original == null || System.getenv("GPU_DRIVER_KEEP_TEST_OUTPUT") != "true") temp.deleteRecursively()
+            else println("Retained published driver in $temp")
+        }
+    }
+
+    private class Sandbox(val temp: File, original: File?) {
+        val root = File(temp, "drivers").apply { mkdir() }
+        private val cache = File(temp, "app cache").apply { mkdir() }
+        private val archive = File(cache, "Driver O'Brien.zip")
+        val index = File(root, "index.json")
+        val stage = File(root, ".stage-abc")
+        val commands = mutableListOf<String>()
+        var intercept: (String) -> ShellResult? = { null }
+
+        init {
+            if (original != null) original.copyTo(archive)
+            else ZipOutputStream(archive.outputStream()).use { zip ->
+                fun add(path: String, bytes: ByteArray) {
+                    zip.putNextEntry(ZipEntry(path))
+                    zip.write(bytes)
+                    zip.closeEntry()
+                }
+                add("meta.json", """{"libraryName":"libtest.so","abi":"arm64-v8a"}""".encodeToByteArray())
+                add("libtest.so", arm64ElfHeader() + kotlin.random.Random(42).nextBytes(155_503))
+                add("docs/note", "extra".encodeToByteArray())
+            }
+        }
+
+        val execute: RootCommand = { command ->
+            commands += command
+            intercept(command) ?: run {
+                // Execute the production shell in a private sandbox without changing host file ownership.
+                val hostCommand = command
+                    .replace("/data/adb/${ModuleInfo.MODULE_ID}/drivers", root.absolutePath)
+                    .replace("stat -c '%s' -- ", "wc -c < ")
+                    .replace("chown 0:0", ":")
+                val process = ProcessBuilder("/bin/sh", "-c", hostCommand).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().use { it.readText() }
                 ShellResult(process.waitFor(), output, "")
             }
-            ZipFile(archive).use { zip ->
-                val entries = zip.entries().asSequence().map { DriverFileInfo(it.name, !it.isDirectory) }.toList()
-                val metadata = DriverRepository.parseMeta(zip.getInputStream(zip.getEntry("meta.json")).bufferedReader().readText())
-                val hash = Sha256.digestHex(archive.readBytes())
-                val stageName = ".stage-${hash.take(32)}"
-                val stage = File(target, stageName).apply { mkdirs() }
-                val stagedFiles = entries.filter { it.isRegularFile && (it.path == "meta.json" || it.path.endsWith(".so")) }.associate { entry ->
-                    val bytes = zip.getInputStream(zip.getEntry(entry.path)).use { it.readBytes() }
-                    File(stage, entry.path).writeBytes(bytes)
-                    entry.path to bytes
-                }
-                val staged = DriverStagedImport(hash, entries, metadata,
-                    stagedFiles.mapValues { Sha256.digestHex(it.value) }, stageName)
-                val result = DriverRepository.publishStaged(staged, 1L, execute)
-                val accepted = assertIs<DriverImportResult.Accepted>(result)
-                assertEquals("arm64-v8a", accepted.driver.abi)
-                val published = File(target, accepted.driver.driverId)
-                for (entry in entries.filter { it.path == "meta.json" || it.path.endsWith(".so") }) {
-                    assertContentEquals(zip.getInputStream(zip.getEntry(entry.path)).use { it.readBytes() },
-                        File(published, entry.path).readBytes())
-                }
-                assertEquals(accepted.driver.driverId, DriverRepository.readIndex(execute).single().driverId)
-                println("Verified original ZIP ${archive.name}: ${published.absolutePath}")
+        }
+
+        suspend fun importArchive(
+            time: Long = 1L,
+            source: DriverImportSource = DriverImportSource(DriverImportSourceKind.LOCAL_ZIP, fileName = "source name.zip"),
+            hash: String? = null,
+            onProgress: (DriverImportProgress) -> Unit = {},
+        ): DriverImportResult = DriverRepository.stageAndPublish("abc", time, execute, source) { dir ->
+            withAndroidDriverStageIo(cache, archive.path, dir, false, execute) {
+                DriverStager.stage(it, dir.substringAfterLast('/'), hash, onProgress)
             }
-            if (System.getenv("GPU_DRIVER_KEEP_TEST_OUTPUT") != "true") sandbox.deleteRecursively()
+        }
+
+        suspend fun assertRejected(error: DriverArchiveError) {
+            assertEquals(error, assertIs<DriverImportResult.Rejected>(importArchive()).error)
+        }
+
+        suspend fun verifyPublished(driver: DriverInfo) {
+            val digest = MessageDigest.getInstance("SHA-256").digest(archive.readBytes()).toHexString()
+            assertEquals(digest, driver.archiveSha256)
+            assertEquals(digest + ":arm64-v8a:" + driver.libraryName.encodeToByteArray().toHexString(), driver.driverId)
+            val published = File(root, driver.driverId)
+            ZipFile(archive).use { zip ->
+                val files = zip.entries().asSequence().filter {
+                    !it.isDirectory && '/' !in it.name && (it.name == "meta.json" || it.name.endsWith(".so"))
+                }.toList()
+                assertEquals(files.map { it.name }.toSet(), published.list()!!.toSet())
+                for (file in files) {
+                    assertContentEquals(zip.getInputStream(file).use { it.readBytes() }, File(published, file.name).readBytes())
+                }
+            }
+            assertEquals(driver, DriverRepository.readIndex(execute).single().info())
+        }
+
+        fun assertClean() {
+            assertTrue(root.listFiles()!!.none { it.name.startsWith('.') })
+            assertEquals(listOf(archive), cache.listFiles()!!.toList())
         }
     }
 }

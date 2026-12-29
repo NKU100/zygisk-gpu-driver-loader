@@ -50,6 +50,22 @@ class DriverDownloadShellTest {
     }
 
     @Test
+    fun refusesToStartWhenAnotherDownloadOwnsAnyOfTheTemporaryPaths() {
+        withDownload { paths ->
+            val runner = paths.root.resolve(".download-a1.pid.runner")
+            for (item in listOf(paths.download, paths.partial, paths.status, paths.pid, runner)) {
+                Files.writeString(item, "keep")
+                shell("if ${paths.start()}; then exit 1; fi", paths)
+                assertEquals("keep", Files.readString(item))
+                Files.delete(item)
+            }
+            Files.createSymbolicLink(paths.download, paths.root.resolve("absent"))
+            shell("if ${paths.start()}; then exit 1; fi", paths)
+            assertTrue(Files.isSymbolicLink(paths.download))
+        }
+    }
+
+    @Test
     fun cancelBeforeChildStartsDoesNotLeaveDownloaderOrStatus() {
         withDownload { paths ->
             val delayedStart = paths.start().replace("TERM INT; ", "TERM INT; sleep 1; ")

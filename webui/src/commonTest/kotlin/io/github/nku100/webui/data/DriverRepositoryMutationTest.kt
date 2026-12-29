@@ -538,7 +538,7 @@ private class InMemoryRootShell {
         fun failed() = ShellResult(1, "", "missing or occupied")
         return when {
             command.startsWith("if [ -f ") -> ok(files[args.first()]?.decodeToString().orEmpty())
-            command.startsWith("cat ") -> files[args.first()]?.decodeToString()?.let(::ok) ?: failed()
+            command.contains(" && cat ") -> files[args.first()]?.decodeToString()?.let(::ok) ?: failed()
             command.startsWith("mkdir -p ") -> {
                 directories += args[0]
                 if (!directories.add(args[1])) failed() else ok()
@@ -549,13 +549,17 @@ private class InMemoryRootShell {
                 files[path] = files.getValue(path) + Base64.decode(args[1])
                 ok()
             }
-            command.startsWith("od -An ") -> files[args.last()]?.let { bytes ->
-                ok(bytes.take(64).joinToString(" ") { it.toUByte().toString(16).padStart(2, '0') })
+            command.contains(" && sha256sum ") -> files[args.first()]?.let { bytes ->
+                val hash = "${Sha256.digestHex(bytes)}  ${args.first()}\n"
+                val header = if (" && od -An " in command) {
+                    bytes.take(64).joinToString(" ") { it.toUByte().toString(16).padStart(2, '0') }
+                } else ""
+                ok(hash + header)
             } ?: failed()
-            command.startsWith("sha256sum ") -> files[args[0]]?.let { ok("${Sha256.digestHex(it)}  ${args[0]}\n") } ?: failed()
             command.startsWith("test -f ") -> if (args.all { it in files }) ok() else failed()
             command.startsWith("test -d ") -> if (args.first() in directories) ok() else failed()
             command.startsWith("test -e ") -> if (args.first() in directories || args.first() in files) ok() else failed()
+            command.startsWith("test ! -e ") && command.contains(" && mv ") -> move(args[2], args[3])
             command.startsWith("if [ -e ") -> {
                 if (command.contains("rm -rf")) {
                     remove(args.last())

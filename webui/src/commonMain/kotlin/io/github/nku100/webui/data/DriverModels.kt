@@ -58,6 +58,14 @@ data class DriverFileInfo(
 
 data class DriverDownloadProgress(val downloadedBytes: Long, val totalBytes: Long)
 
+enum class DriverImportPhase { READING, DOWNLOADING, EXTRACTING, SAVING }
+
+data class DriverImportProgress(
+    val phase: DriverImportPhase,
+    val completedBytes: Long = 0L,
+    val totalBytes: Long? = null,
+)
+
 data class DriverStagedImport(
     val archiveSha256: String,
     val entries: List<DriverFileInfo>,

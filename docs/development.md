@@ -12,7 +12,7 @@ cd zygisk-gpu-driver-loader
 使用 JDK 21，配置 Android SDK（`ANDROID_HOME` 或本地 `local.properties`）。SDK、NDK 和构建工具版本以项目构建配置为准。
 
 ```sh
-# 原生模块、导入助手和生产 WebUI
+# 原生模块、下载助手和生产 WebUI
 ./gradlew :module:zipRelease
 
 # 独立配置 APK，用于开发和本地安装
@@ -26,7 +26,7 @@ cd zygisk-gpu-driver-loader
 
 ARM64 原生构建直接使用固定在 `NKU100/libadrenotools` 的修改版子模块，不再在配置阶段对上游源码打补丁。驱动 namespace、VNDK mapper 链接与包内依赖预加载逻辑位于该 fork，更新子模块后需重新运行原生测试并核对设备加载结果。
 
-当前发布工作流上传模块 ZIP、更新元数据和更新日志，不包含独立配置 APK。模块不打包第三方 GPU 驱动。
+当前发布工作流上传模块 ZIP、更新元数据和更新日志，不包含独立配置 APK。模块不打包第三方 GPU 驱动。移除旧版暂存命令的版本需要在发布说明中提醒独立配置 APK 用户先更新 APK，再升级模块。
 
 模块身份定义在 `module.gradle.kts`。模块版本由 Git 标签和提交计数生成；`v*` 标签触发正式发布工作流，普通主干构建生成 `ci` 预发布。具体触发条件见 `.github/workflows/`。
 
@@ -59,7 +59,9 @@ GPU_DRIVER_TEST_ZIPS=/absolute/driver-one.zip:/absolute/driver-two.zip \
   ./gradlew :webui:testAndroidHostTest --rerun-tasks
 ```
 
-未提供输入时，该集成测试会跳过。测试会执行导入和校验，但不会执行 GPU 驱动。
+未提供输入时，该集成测试会跳过。测试将原始 ZIP 交给生产代码暂存和发布，并用 JDK 的 `ZipFile` 独立核对导出文件。测试不会加载 GPU 驱动。
+
+本地和在线导入共用 `DriverStager`。共享代码检查 ZIP 目录、条目边界、CRC、ELF 与摘要。Android 在私有缓存中使用 `Inflater(true)` 解压，校验通过后一次复制到 root 暂存目录。WebUI 通过 KernelSU 的 `ksu.io()` 分块读写，使用 WebView 的 `DecompressionStream("deflate-raw")` 解压。发布前，`DriverRepository` 独立核对落盘内容，再更新索引。模块内的 `driver-helper.dex` 只负责下载。
 
 ## 设备验收
 

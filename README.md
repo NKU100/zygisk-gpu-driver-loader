@@ -10,13 +10,15 @@
 - 自定义驱动需要 Qualcomm Adreno GPU 和 64 位 ARM 目标应用。
 - Magisk 或 KernelSU，并启用可用的 Zygisk 实现。KernelSU 需要另外安装 Zygisk 实现。
 - KernelSU 内嵌 WebUI 需要 KernelSU v3.3.2 或更高版本，并提供 `ksu.pm()` v1 与 `ksu.io()` v1。
-- 内嵌 WebUI 还需要系统 WebView 支持 [WasmGC 和 WebAssembly 异常处理](https://kotlinlang.org/docs/wasm-faq.html#which-browsers-support-kotlin-wasm)。旧设备打开白屏时，请先更新 Android System WebView。
+- 内嵌 WebUI 还需要系统 WebView 支持 [WasmGC 和 WebAssembly 异常处理](https://kotlinlang.org/docs/wasm-faq.html#which-browsers-support-kotlin-wasm)。导入 Deflate 压缩的 ZIP 还需要 WebView 支持原始 Deflate 解压。请保持 Android System WebView 为最新版本。
 - 目标应用通过系统 Vulkan loader 加载驱动。OpenGL ES、32 位应用和非 Adreno GPU 不在自定义驱动加载范围内。
 - 选择与设备 GPU 和 Android 版本匹配的 AdrenoTools 驱动 ZIP。
 
 能导入或加载驱动不代表应用一定能正常渲染。部分应用可能闪退、黑屏或出现图形错误，遇到问题请切回系统驱动并重启应用。
 
 ## 安装与使用
+
+**升级顺序**　使用独立配置 APK 时，请先更新 APK，再升级模块。旧版 APK 依赖已移除的 ZIP 暂存命令，升级模块后将无法导入驱动。KernelSU 内嵌 WebUI 随模块更新。
 
 1. 从 [Releases](https://github.com/NKU100/zygisk-gpu-driver-loader/releases) 获取模块 ZIP，在 root 管理器中安装并重启设备。标记为 Pre-release 的版本属于测试构建。
 2. KernelSU 用户从模块页面打开 WebUI。Magisk 用户使用[自行构建的配置 APK](docs/development.md) `io.github.nku100.gpudriver`，并为配置应用授予 root 权限。

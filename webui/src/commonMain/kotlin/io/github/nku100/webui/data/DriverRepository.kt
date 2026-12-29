@@ -4,13 +4,14 @@ import io.github.nku100.webui.ModuleInfo
 import io.github.nku100.webui.platform.PlatformBridge
 import io.github.nku100.webui.platform.ShellResult
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlin.io.encoding.Base64
 import kotlin.random.Random
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -53,37 +54,18 @@ object DriverRepository {
     private val indexPath = "$root/index.json"
     private val idPattern = Regex("[0-9a-f]{64}:arm64-v8a:[0-9a-f]+")
     private val libraryPattern = Regex("[^/\\\\\u0000]+")
-    private const val IMPORT_PROTOCOL = "DRIVER_IMPORT_V1"
     private const val HELPER_CLASS = "io.github.nku100.gpudriver.DriverHelper"
     private const val HELPER_DEX = "driver-helper.dex"
     private const val APP_PROCESS = "/system/bin/app_process"
-    private val DALVIK_VM64_CANDIDATES = listOf(
-        // Android 11+ packages ART in com.android.art.
-        "/apex/com.android.art/bin/dalvikvm64",
-        // Android 10 packages ART in com.android.runtime.
-        "/apex/com.android.runtime/bin/dalvikvm64",
-        // Android 5-9 installs ART binaries directly under /system/bin.
-        "/system/bin/dalvikvm64",
-    )
-
-    internal suspend fun importDriverZip(path: String, fileName: String): DriverImportResult =
-        importDriverZip(path, fileName, PlatformBridge.currentTimeMillis(), PlatformBridge::execDriverImport)
 
     internal suspend fun importDriverZip(
         path: String,
         fileName: String,
-        importedAtEpochMillis: Long,
-        execute: RootCommand,
     ): DriverImportResult = importDriverArchive(
         path = path,
-        importedAtEpochMillis = importedAtEpochMillis,
-        execute = execute,
-        downloadNonce = null,
+        operationNonce = nonce(),
         expectedSha256 = null,
-        source = DriverImportSource(
-            kind = DriverImportSourceKind.LOCAL_ZIP,
-            fileName = fileName,
-        ),
+        source = DriverImportSource(DriverImportSourceKind.LOCAL_ZIP, fileName = fileName),
     )
 
     suspend fun downloadAndImportDriver(
@@ -102,12 +84,15 @@ object DriverRepository {
         val statusPath = "$root/.download-$operationNonce.status"
         val execute: RootCommand = PlatformBridge::exec
         var runnerPid = ""
+        var downloadStarted = false
         var downloadFinished = false
         try {
-            val started = execute(
-                startDownloadCommand(asset, root, operationNonce, partialPath, downloadPath, pidPath, statusPath)
-            )
-            if (started.errno != 0) return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
+            currentCoroutineContext().ensureActive()
+            val started = withContext(NonCancellable) {
+                execute(startDownloadCommand(asset, root, operationNonce, partialPath, downloadPath, pidPath, statusPath))
+                    .also { downloadStarted = it.errno == 0 }
+            }
+            if (!downloadStarted) return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
             runnerPid = started.stdout.trim().lineSequence().lastOrNull().orEmpty()
             if (!runnerPid.matches(Regex("[0-9]+"))) {
                 return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
@@ -119,18 +104,17 @@ object DriverRepository {
                 val fields = poll.stdout.trim().lines()
                 val status = fields.getOrNull(0).orEmpty().trim()
                 val bytes = fields.getOrNull(1)?.trim()?.toLongOrNull() ?: 0L
-                if (bytes > asset.sizeBytes || bytes > DriverSources.MAX_ARCHIVE_BYTES) {
+                if (bytes !in 0..asset.sizeBytes) {
                     return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
                 }
-                onProgress(DriverDownloadProgress(bytes.coerceAtMost(asset.sizeBytes), asset.sizeBytes))
+                onProgress(DriverDownloadProgress(bytes, asset.sizeBytes))
                 when (status) {
                     "DONE" -> {
                         downloadFinished = true
+                        currentCoroutineContext().ensureActive()
                         onImporting()
                         return importDriverArchive(
                             downloadPath,
-                            PlatformBridge.currentTimeMillis(),
-                            PlatformBridge::execDriverImport,
                             operationNonce,
                             asset.sha256,
                             DriverImportSource(
@@ -152,7 +136,7 @@ object DriverRepository {
         } catch (_: Exception) {
             return DriverImportResult.Rejected(DriverArchiveError.TRANSFER_FAILED)
         } finally {
-            withContext(NonCancellable) {
+            if (downloadStarted) withContext(NonCancellable) {
                 runCatching {
                     val runner = runnerPid.ifEmpty { "0" }
                     execute(cancelDownloadCommand(partialPath, downloadPath, pidPath, statusPath, runner, !downloadFinished))
@@ -163,38 +147,48 @@ object DriverRepository {
 
     private suspend fun importDriverArchive(
         path: String,
-        importedAtEpochMillis: Long,
-        execute: RootCommand,
-        downloadNonce: String?,
+        operationNonce: String,
         expectedSha256: String?,
         source: DriverImportSource,
     ): DriverImportResult {
-        val operationNonce = downloadNonce ?: nonce()
-        if (downloadNonce != null && !downloadNonce.matches(Regex("[0-9a-f]{1,64}"))) {
+        val execute: RootCommand = PlatformBridge::execDriverImport
+        return stageAndPublish(operationNonce, PlatformBridge.currentTimeMillis(), execute, source) { stageDir ->
+            val downloaded = source.kind == DriverImportSourceKind.ONLINE_RELEASE
+            withDriverStageIo(path, stageDir, downloaded, execute) { io ->
+                DriverStager.stage(io, stageDir.substringAfterLast('/'), expectedSha256) {}
+            }
+        }
+    }
+
+    internal suspend fun stageAndPublish(
+        operationNonce: String,
+        importedAtEpochMillis: Long,
+        execute: RootCommand,
+        source: DriverImportSource,
+        stage: suspend (stageDir: String) -> DriverStagedImport,
+    ): DriverImportResult {
+        if (!operationNonce.matches(Regex("[0-9a-f]{1,64}"))) {
             return DriverImportResult.Rejected(DriverArchiveError.INVALID_ZIP)
         }
         val stageName = ".stage-$operationNonce"
-        val snapshot = "$root/.snapshot-$operationNonce.zip"
-        val stage = "$root/$stageName"
-        var helperStarted = false
+        val stageDir = "$root/$stageName"
+        var owned = false
         try {
-            val available = execute(
-                "test ! -e ${quote(snapshot)} && test ! -L ${quote(snapshot)} && " +
-                    "test ! -e ${quote(stage)} && test ! -L ${quote(stage)}",
-            )
-            if (available.errno != 0) return DriverImportResult.Rejected(DriverArchiveError.STORAGE_ERROR)
-            helperStarted = true
-            val result = execute(helperCommand("stage", path, root, operationNonce))
-            if (result.errno != 0 && result.stdout.isBlank()) {
-                return DriverImportResult.Rejected(DriverArchiveError.STORAGE_ERROR)
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                checked(
+                    "( umask 077; mkdir -p ${quote(root)} && test -d ${quote(root)} && " +
+                        "test ! -L ${quote(root)} && mkdir ${quote(stageDir)} )",
+                    execute,
+                )
+                owned = true
             }
-            val staged = parseStagedProtocol(result.stdout)
-            if (result.errno != 0 || staged.stageName != stageName) {
-                throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-            }
-            if (expectedSha256 != null && !staged.archiveSha256.equals(expectedSha256, ignoreCase = true)) {
-                throw DriverStoreException(DriverArchiveError.INVALID_ARCHIVE_HASH)
-            }
+            currentCoroutineContext().ensureActive()
+            val staged = stage(stageDir)
+            if (staged.stageName != stageName) throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
+            currentCoroutineContext().ensureActive()
+            // publishStaged owns the directory from here, including rollback on failure.
+            owned = false
             return publishStaged(staged, importedAtEpochMillis, execute, source)
         } catch (error: DriverStoreException) {
             return DriverImportResult.Rejected(error.code)
@@ -203,17 +197,13 @@ object DriverRepository {
         } catch (_: Exception) {
             return DriverImportResult.Rejected(DriverArchiveError.STORAGE_ERROR)
         } finally {
-            if (helperStarted) {
-                withContext(NonCancellable) {
-                    runCatching { execute("if [ -e ${quote(snapshot)} ] || [ -L ${quote(snapshot)} ]; then rm -f ${quote(snapshot)}; fi") }
-                    runCatching { execute("if [ -e ${quote(stage)} ] || [ -L ${quote(stage)} ]; then rm -rf ${quote(stage)}; fi") }
-                }
-            }
-            if (downloadNonce != null) {
-                withContext(NonCancellable) {
-                    runCatching { execute("rm -f ${quote(path)}") }
-                }
-            }
+            if (owned) removeStage(stageDir, execute)
+        }
+    }
+
+    private suspend fun removeStage(stage: String, execute: RootCommand) {
+        withContext(NonCancellable) {
+            runCatching { execute("rm -rf ${quote(stage)}") }
         }
     }
 
@@ -234,7 +224,9 @@ object DriverRepository {
             asset.sizeBytes.toString(),
         )
         val runnerPath = "$pidPath.runner"
-        return "mkdir -p ${quote(driversRoot)} && rm -f ${quote(partialPath)} ${quote(downloadPath)} ${quote(pidPath)} ${quote(runnerPath)} ${quote(statusPath)} && { " +
+        val available = listOf(partialPath, downloadPath, pidPath, runnerPath, statusPath)
+            .joinToString(" && ") { "test ! -e ${quote(it)} && test ! -L ${quote(it)}" }
+        return "mkdir -p ${quote(driversRoot)} && test ! -L ${quote(driversRoot)} && $available && { " +
             "(child=; trap 'child=\${child:-\$!}; [ -z \"\$child\" ] || kill -TERM \"\$child\" 2>/dev/null; exit 143' TERM INT; " +
             "$download & " +
             "child=\$!; printf '%s' \"\$child\" > ${quote(pidPath)}; wait \"\$child\"; code=\$?; " +
@@ -278,8 +270,9 @@ object DriverRepository {
             return DriverImportResult.Rejected(DriverArchiveError.INVALID_ZIP)
         }
         val stage = "$root/${staged.stageName}"
-        val normalizedSource = source.sanitized()
+        var ownsStage = true
         try {
+            val normalizedSource = source.sanitized()
             if (!Regex("[0-9a-f]{64}").matches(staged.archiveSha256)) {
                 throw DriverStoreException(DriverArchiveError.INVALID_ARCHIVE_HASH)
             }
@@ -293,6 +286,7 @@ object DriverRepository {
             val expectedFiles = staged.entries.filter {
                 it.isRegularFile && (it.path == "meta.json" || it.path.endsWith(".so"))
             }.map { it.path }.toSet()
+            if (driver.libraryName !in expectedFiles) throw DriverStoreException(DriverArchiveError.LIBRARY_NOT_FOUND)
             if (staged.fileHashes.keys != expectedFiles || staged.fileHashes.values.any {
                     !Regex("[0-9a-f]{64}").matches(it)
                 }) {
@@ -300,20 +294,21 @@ object DriverRepository {
             }
             val final = "$root/${driver.driverId}"
             checked("test -d ${quote(stage)} && test ! -L ${quote(stage)}", execute)
-            if (parseMeta(checked("cat ${quote("$stage/meta.json")}", execute).stdout) != staged.metaJson) {
+            val meta = quote("$stage/meta.json")
+            val stagedMeta = checked("test -f $meta && test ! -L $meta && cat $meta", execute).stdout
+            if (parseMeta(stagedMeta) != staged.metaJson) {
                 throw DriverStoreException(DriverArchiveError.INVALID_META_JSON_ENTRY)
             }
             for ((name, expectedHash) in staged.fileHashes) {
-                val path = "$stage/$name"
-                checked("test -f ${quote(path)} && test ! -L ${quote(path)}", execute)
-                if (name.endsWith(".so")) {
-                    val header = parseHexBytes(checked("od -An -v -t x1 -N ${DriverElfHeader.SIZE} ${quote(path)}", execute).stdout)
-                    if (!DriverElfHeader.isArm64Library(header)) {
-                        throw DriverStoreException(DriverArchiveError.UNSUPPORTED_ABI)
-                    }
+                val path = quote("$stage/$name")
+                val library = name.endsWith(".so")
+                val command = "test -f $path && test ! -L $path && sha256sum $path" +
+                    if (library) " && od -An -v -t x1 -N ${DriverElfHeader.SIZE} $path" else ""
+                val output = checked(command, execute).stdout
+                if (library && !DriverElfHeader.isArm64Library(parseHexBytes(output.substringAfter('\n', "")))) {
+                    throw DriverStoreException(DriverArchiveError.UNSUPPORTED_ABI)
                 }
-                val actualHash = checked("sha256sum ${quote(path)}", execute).stdout.substringBefore(' ').lowercase()
-                if (!Regex("[0-9a-f]{64}").matches(actualHash) || actualHash != expectedHash) {
+                if (!output.substringBefore(' ').equals(expectedHash, ignoreCase = true)) {
                     throw DriverStoreException(DriverArchiveError.TRANSFER_FAILED)
                 }
             }
@@ -321,8 +316,10 @@ object DriverRepository {
                 val latest = readIndex(execute)
                 val existing = latest.firstOrNull { it.driverId == driver.driverId }
                 if (existing != null) {
+                    checked("test -d ${quote(final)} && test ! -L ${quote(final)}", execute)
                     for ((name, expectedHash) in staged.fileHashes) {
-                        val installedHash = checked("sha256sum ${quote("$final/$name")}", execute)
+                        val path = quote("$final/$name")
+                        val installedHash = checked("test -f $path && test ! -L $path && sha256sum $path", execute)
                             .stdout.substringBefore(' ').lowercase()
                         if (installedHash != expectedHash) throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
                     }
@@ -341,11 +338,7 @@ object DriverRepository {
                             },
                             execute,
                         )
-                        try {
-                            checked("mv ${quote(preparedIndex)} ${quote(indexPath)}", execute)
-                        } finally {
-                            runCatching { execute("rm -f ${quote(preparedIndex)}") }
-                        }
+                        commitIndex(preparedIndex, execute)
                     }
                     return@mutate DriverImportResult.Accepted(updated.info())
                 }
@@ -361,18 +354,15 @@ object DriverRepository {
                     source = normalizedSource,
                 )
                 val preparedIndex = prepareIndex(latest + record, execute)
-                var published = false
-                try {
-                    checked("if [ -e ${quote(final)} ] || [ -L ${quote(final)} ]; then exit 17; fi; mv ${quote(stage)} ${quote(final)}", execute)
-                    published = true
-                    checked("mv ${quote(preparedIndex)} ${quote(indexPath)}", execute)
-                    DriverImportResult.Accepted(record.info())
-                } catch (error: Exception) {
-                    if (published) execute("rm -rf ${quote(final)}")
-                    throw error
-                } finally {
-                    execute("rm -f ${quote(preparedIndex)}")
+                commitIndex(preparedIndex, execute) {
+                    checked(
+                        "test ! -e ${quote(final)} && test ! -L ${quote(final)} && mv ${quote(stage)} ${quote(final)}",
+                        execute,
+                    )
+                    ownsStage = false
+                    final
                 }
+                DriverImportResult.Accepted(record.info())
             }
         } catch (error: DriverStoreException) {
             return DriverImportResult.Rejected(error.code)
@@ -381,132 +371,42 @@ object DriverRepository {
         } catch (_: Exception) {
             return DriverImportResult.Rejected(DriverArchiveError.STORAGE_ERROR)
         } finally {
+            if (ownsStage) removeStage(stage, execute)
+        }
+    }
+
+    // Once a directory moves, cancellation must not interrupt the index swap or its rollback.
+    private suspend fun commitIndex(
+        prepared: String,
+        execute: RootCommand,
+        moveStage: suspend () -> String? = { null },
+    ) {
+        try {
+            currentCoroutineContext().ensureActive()
             withContext(NonCancellable) {
-                runCatching { execute("if [ -e ${quote(stage)} ] || [ -L ${quote(stage)} ]; then rm -rf ${quote(stage)}; fi") }
+                val moved = moveStage()
+                try {
+                    checked("mv ${quote(prepared)} ${quote(indexPath)}", execute)
+                } catch (failure: Exception) {
+                    if (moved != null) {
+                        try {
+                            checked("rm -rf ${quote(moved)}", execute)
+                        } catch (rollbackFailure: Exception) {
+                            failure.addSuppressed(rollbackFailure)
+                        }
+                    }
+                    throw failure
+                }
             }
+        } finally {
+            discardPreparedIndex(prepared, execute)
         }
     }
 
-    internal fun parseStagedProtocol(output: String): DriverStagedImport {
-        val lines = protocolLines(output)
-        helperErrorCode(lines.firstOrNull())?.let { throw DriverStoreException(archiveError(it)) }
-        if (lines.firstOrNull() != "$IMPORT_PROTOCOL\tOK\tSTAGE") {
-            throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
+    private suspend fun discardPreparedIndex(prepared: String, execute: RootCommand) {
+        withContext(NonCancellable) {
+            runCatching { execute("rm -f ${quote(prepared)}") }
         }
-        var archiveHash: String? = null
-        var metaJson: Map<String, String>? = null
-        var stageName: String? = null
-        val entries = mutableListOf<DriverFileInfo>()
-        val fileHashes = linkedMapOf<String, String>()
-        val seenEntries = mutableSetOf<String>()
-        for ((index, line) in lines.drop(1).withIndex()) {
-            val fields = line.split('\t')
-            when (fields.firstOrNull()) {
-                "ARCHIVE" -> {
-                    if (fields.size != 2 || archiveHash != null || index != 0 ||
-                        !Regex("[0-9a-f]{64}").matches(fields[1])) {
-                        throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-                    }
-                    archiveHash = fields[1]
-                }
-                "META" -> {
-                    if (fields.size != 2 || metaJson != null || archiveHash == null || entries.isNotEmpty()) {
-                        throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-                    }
-                    metaJson = try {
-                        parseMeta(decodeProtocolText(fields[1]))
-                    } catch (error: DriverStoreException) {
-                        throw error
-                    } catch (_: Exception) {
-                        throw DriverStoreException(DriverArchiveError.INVALID_META_JSON_ENTRY)
-                    }
-                }
-                "ENTRY" -> {
-                    if (fields.size != 4 || archiveHash == null || fileHashes.isNotEmpty() || stageName != null) {
-                        throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-                    }
-                    val path = decodeProtocolText(fields[1])
-                    if (!seenEntries.add(path)) throw DriverStoreException(DriverArchiveError.INVALID_ENTRY_PATH)
-                    val regular = parseProtocolFlag(fields[2])
-                    val symlink = parseProtocolFlag(fields[3])
-                    entries += DriverFileInfo(path, regular, symlink)
-                }
-                "FILE" -> {
-                    if (fields.size != 4 || archiveHash == null || stageName != null) {
-                        throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-                    }
-                    val name = decodeProtocolText(fields[1])
-                    val size = fields[2].toLongOrNull()
-                    val hash = fields[3]
-                    if (!seenEntries.contains(name) || size == null || size <= 0 ||
-                        size > DriverSources.MAX_ARCHIVE_BYTES || !Regex("[0-9a-f]{64}").matches(hash) ||
-                        fileHashes.put(name, hash) != null) {
-                        throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-                    }
-                }
-                "STAGE" -> {
-                    if (fields.size != 2 || stageName != null || index != lines.size - 2 ||
-                        !Regex("\\.stage-[0-9a-f]{1,64}").matches(fields[1])) {
-                        throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-                    }
-                    stageName = fields[1]
-                }
-                else -> throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-            }
-        }
-        return DriverStagedImport(
-            archiveSha256 = archiveHash ?: throw DriverStoreException(DriverArchiveError.INVALID_ZIP),
-            entries = entries,
-            metaJson = metaJson ?: emptyMap(),
-            fileHashes = fileHashes,
-            stageName = stageName ?: throw DriverStoreException(DriverArchiveError.INVALID_ZIP),
-        )
-    }
-
-    private fun protocolLines(output: String): List<String> {
-        if (output.isEmpty() || '\r' in output) {
-            throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-        }
-        val body = output.removeSuffix("\n")
-        if (body.isEmpty()) throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-        return body.split('\n').also { lines ->
-            if (lines.any { it.isEmpty() }) throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-        }
-    }
-
-    private fun helperErrorCode(line: String?): String? {
-        val fields = line?.split('\t') ?: return null
-        if (fields.size == 3 && fields[0] == IMPORT_PROTOCOL && fields[1] == "ERROR" &&
-            fields[2].matches(Regex("[A-Z_]+"))) return fields[2]
-        return null
-    }
-
-    private fun archiveError(code: String): DriverArchiveError = when (code) {
-        "INVALID_PATH" -> DriverArchiveError.INVALID_ZIP
-        "ACCESS_DENIED", "STORAGE_ERROR", "INVALID_ARGUMENT" -> DriverArchiveError.STORAGE_ERROR
-        "INVALID_DRIVER_LIBRARY" -> DriverArchiveError.UNSUPPORTED_ABI
-        "INVALID_ARCHIVE", "LIMIT_EXCEEDED", "UNSUPPORTED_ARCHIVE" -> DriverArchiveError.INVALID_ZIP
-        else -> DriverArchiveError.INVALID_ZIP
-    }
-
-    private fun decodeProtocolText(encoded: String): String {
-        val decoded = try {
-            Base64.decode(encoded)
-        } catch (_: Exception) {
-            throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-        }
-        if (Base64.encode(decoded) != encoded) throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-        return try {
-            decoded.decodeToString(throwOnInvalidSequence = true)
-        } catch (_: Exception) {
-            throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
-        }
-    }
-
-    private fun parseProtocolFlag(value: String): Boolean = when (value) {
-        "0" -> false
-        "1" -> true
-        else -> throw DriverStoreException(DriverArchiveError.INVALID_ZIP)
     }
 
     private fun parseHexBytes(output: String): ByteArray = try {
@@ -517,36 +417,12 @@ object DriverRepository {
         byteArrayOf()
     }
 
-    private fun helperCommand(vararg arguments: String): String =
-        helperInvocation(arguments.toList(), preferDalvikVm64 = true)
-
-    private fun appProcessHelperCommand(vararg arguments: String): String =
-        helperInvocation(arguments.toList(), preferDalvikVm64 = false)
-
-    // stage is pure Java. dalvikvm64 cuts startup from ~1.1s to ~0.24s on Android 17
-    // without adding a per-ABI executable. download needs app_process for Conscrypt JNI.
-    // Run the helper inside a subshell so it cannot replace the interactive
-    // shell libsu uses to delimit jobs. A top-level exec skips libsu's exit
-    // marker and makes ksu.exec report exit code 1 even when the helper succeeds.
-    private fun helperInvocation(arguments: List<String>, preferDalvikVm64: Boolean): String {
+    // Keep exec inside a subshell so the interactive libsu shell can still emit its exit marker.
+    private fun appProcessHelperCommand(vararg arguments: String): String {
         val dexPath = ModuleInfo.MODULE_PROP_PATH.substringBeforeLast('/') + "/$HELPER_DEX"
         val quotedArguments = arguments.joinToString(" ") { quote(it) }
-        val dalvikCommand = "exec \"\$runtime\" -cp ${quote(dexPath)} ${quote(HELPER_CLASS)} $quotedArguments"
-        val appProcessCommand = "CLASSPATH=${quote(dexPath)} exec ${quote(APP_PROCESS)} " +
-            "${quote("/system/bin")} ${quote(HELPER_CLASS)} $quotedArguments"
-        return buildString {
-            append("( ")
-            if (preferDalvikVm64) {
-                append("for runtime in ")
-                append(DALVIK_VM64_CANDIDATES.joinToString(" ") { quote(it) })
-                append("; do if [ -x \"\$runtime\" ]; then ")
-                append(dalvikCommand)
-                append("; fi; done; ")
-            }
-            append("if [ -x ${quote(APP_PROCESS)} ]; then ")
-            append(appProcessCommand)
-            append("; fi; exit 127; )")
-        }
+        return "( CLASSPATH=${quote(dexPath)} exec ${quote(APP_PROCESS)} " +
+            "${quote("/system/bin")} ${quote(HELPER_CLASS)} $quotedArguments )"
     }
 
     suspend fun listDrivers(): List<DriverInfo> = PlatformBridge.listDrivers()
@@ -665,7 +541,7 @@ object DriverRepository {
             )
             return temp
         } catch (e: Exception) {
-            execute("rm -f ${quote(temp)}")
+            discardPreparedIndex(temp, execute)
             throw e
         }
     }
