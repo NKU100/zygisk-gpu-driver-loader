@@ -79,6 +79,7 @@ kotlin {
             implementation(libs.miuix.glass)
             implementation(libs.miuix.blur)
             implementation(libs.navigationevent.compose)
+            implementation(libs.markdown.renderer)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
