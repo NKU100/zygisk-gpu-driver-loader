@@ -120,8 +120,7 @@ object DriverSources {
                 val name = asset["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
                 val size = asset["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: return@mapNotNull null
                 val url = asset["browser_download_url"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                if (!isSupportedAssetName(name) || size <= 0 || size > MAX_ARCHIVE_BYTES ||
-                    !isDownloadUrl(normalizedRepository, url)) return@mapNotNull null
+                if (!isUsableAsset(normalizedRepository, name, size, url)) return@mapNotNull null
                 val digest = asset["digest"]?.jsonPrimitive?.content
                     ?.removePrefix("sha256:")
                     ?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
@@ -150,6 +149,9 @@ object DriverSources {
         }
         return ReleasePage(ids.toList(), releases, nextPage)
     }
+
+    internal fun isUsableAsset(repository: String, name: String, size: Long, url: String): Boolean =
+        size in 1..MAX_ARCHIVE_BYTES && isSupportedAssetName(name) && isDownloadUrl(repository, url)
 
     private fun isSupportedAssetName(name: String): Boolean =
         name.endsWith(".zip", ignoreCase = true) &&

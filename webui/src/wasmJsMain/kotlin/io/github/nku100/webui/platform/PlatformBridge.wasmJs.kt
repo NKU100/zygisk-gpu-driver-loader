@@ -4,7 +4,6 @@ import io.github.nku100.webui.data.DriverDeleteResult
 import io.github.nku100.webui.data.DriverInfo
 import io.github.nku100.webui.data.DriverRepository
 import kotlinx.coroutines.await
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlin.js.Promise
 
@@ -461,7 +460,7 @@ actual object PlatformBridge {
     }
 
     actual suspend fun readFile(path: String): String =
-        readBytesChunked(WebViewFileInput, path) { yield() }.decodeToString()
+        readBytesChunked(WebViewFileInput, path, afterChunk = WebViewIoScheduler()::yieldIfNeeded).decodeToString()
 
     actual suspend fun readFileTail(path: String, maxLines: Int): String =
         tailLinesText(ksuReadFileTailJs(requireKsuBridge(), path, maxLines), maxLines)
@@ -473,7 +472,7 @@ actual object PlatformBridge {
         Json.decodeFromString(ksuListDirectoryJs(requireKsuBridge(), path))
 
     actual suspend fun writeFile(path: String, content: String) {
-        writeBytesChunked(WebViewFileOutput, path, content.encodeToByteArray()) { yield() }
+        writeBytesChunked(WebViewFileOutput, path, content.encodeToByteArray(), afterChunk = WebViewIoScheduler()::yieldIfNeeded)
     }
 
     actual suspend fun clearFile(path: String) {
