@@ -23,7 +23,9 @@ import io.github.nku100.webui.ui.screen.drivers.DriverSortType
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import kotlin.test.Test
@@ -162,6 +164,44 @@ class DriversControllerTest {
     }
 
     @Test
+    fun cancelledTransferCannotPublishLateProgressOrDismissItsRetry() = runTest {
+        val files = FakeFileStore()
+        val cleanup = CompletableDeferred<Unit>()
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            downloadAndImport = { asset, progress ->
+                try {
+                    awaitCancellation()
+                } finally {
+                    if (asset.name == "old.zip") withContext(NonCancellable) {
+                        cleanup.await()
+                        progress(DriverImportProgress(DriverImportPhase.EXTRACTING))
+                    }
+                }
+            },
+        )
+        val asset = DriverReleaseAsset("test/repo", "old.zip", "https://example.org/x.zip", 9, 1)
+        controller.downloadDriverAsset(asset)
+        controller.cancelDriverDownload()
+        try {
+            assertNull(controller.state.value.importDialog)
+            assertFalse(controller.state.value.isBusy)
+            controller.downloadDriverAsset(asset.copy(name = "retry.zip"))
+        } finally {
+            cleanup.complete(Unit)
+        }
+        yield()
+        val retry = controller.state.value
+        controller.cancelDriverDownload()
+        assertTrue(retry.isBusy)
+        assertEquals("retry.zip", retry.importDialog?.fileName)
+        assertEquals(DriverImportPhase.DOWNLOADING, retry.importDialog?.progress?.phase)
+        assertNull(retry.importDialog?.progress?.totalBytes)
+        assertTrue(retry.importDialog?.canCancel == true)
+    }
+
+    @Test
     fun immediateCancellationReleasesDownload() = runTest {
         val files = FakeFileStore()
         val controller = DriversController(
@@ -253,7 +293,7 @@ class DriversControllerTest {
         assertTrue(pending.isBusy)
         assertFalse(pending.importDialog!!.canCancel)
         controller.cancelDriverDownload()
-        assertEquals(installed, pending.importDialog?.driver)
+        assertEquals(installed, pending.importDialog.driver)
         assertEquals(listOf(installed), pending.drivers)
         assertFalse(pending.canRetryList)
 

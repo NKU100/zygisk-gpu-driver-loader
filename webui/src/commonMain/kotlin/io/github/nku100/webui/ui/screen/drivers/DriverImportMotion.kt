@@ -5,13 +5,15 @@ import io.github.nku100.webui.data.DriverImportProgress
 
 internal val DriverImportProgress.fraction: Float?
     get() {
+        if (phase == DriverImportPhase.DOWNLOADING) return null
         if (phase == DriverImportPhase.SAVING) return 1f
         val total = totalBytes?.takeIf { it > 0 } ?: return null
         return (completedBytes.toDouble() / total).coerceIn(0.0, 1.0).toFloat()
     }
 
-/** Only a successful phase change can complete a stage with an unknown total. */
+/** The system download stays indeterminate until the extraction indicator takes over. */
 internal fun DriverImportProgress.targetBefore(next: DriverImportUiState): Float? = when {
+    phase == DriverImportPhase.DOWNLOADING -> null
     phase != next.progress.phase || next.driver != null -> 1f
     else -> next.progress.fraction?.coerceAtLeast(fraction ?: 0f) ?: fraction
 }

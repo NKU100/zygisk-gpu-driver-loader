@@ -25,6 +25,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -93,9 +95,10 @@ class DriversController(
         }
 
     fun downloadDriverAsset(asset: DriverReleaseAsset) {
-        val initial = DriverImportProgress(DriverImportPhase.DOWNLOADING, totalBytes = asset.sizeBytes)
+        val initial = DriverImportProgress(DriverImportPhase.DOWNLOADING)
         startImport(DriverImportUiState(asset.name, initial, asset)) {
-            downloadAndImport(asset) { updateProgress(it) }
+            val job = currentCoroutineContext().job
+            downloadAndImport(asset) { if (job.isActive) updateProgress(it) }
         }
     }
 
@@ -121,6 +124,7 @@ class DriversController(
                     if (dialog.asset == null) DriverArchiveError.STORAGE_ERROR else DriverArchiveError.TRANSFER_FAILED,
                 )
             }
+            coroutineContext.ensureActive()
             when (result) {
                 is DriverImportResult.Accepted -> {
                     _state.update { it.afterSuccessfulImport(result.driver) }
@@ -131,8 +135,11 @@ class DriversController(
                 }
             }
         } finally {
-            driverDownloadJob = null
-            _state.update { it.copy(isBusy = false, importDialog = it.importDialog?.takeIf { dialog -> dialog.isFinished }) }
+            // A cancelled transfer may still be cleaning up after its replacement has started.
+            if (dialog.asset == null || driverDownloadJob === coroutineContext.job) {
+                driverDownloadJob = null
+                _state.update { it.copy(isBusy = false, importDialog = it.importDialog?.takeIf { dialog -> dialog.isFinished }) }
+            }
         }
     }
 
@@ -146,8 +153,10 @@ class DriversController(
     fun cancelDriverDownload() {
         val dialog = _state.value.importDialog ?: return
         if (!dialog.canCancel) return
-        _state.update { it.copy(importDialog = dialog.copy(cancelling = true)) }
-        driverDownloadJob?.cancel()
+        val job = driverDownloadJob ?: return
+        driverDownloadJob = null
+        job.cancel()
+        _state.update { it.copy(isBusy = false, importDialog = null) }
     }
 
     fun dismissDriverImport() {

@@ -61,11 +61,10 @@ data class DriverImportUiState(
     val asset: DriverReleaseAsset? = null,
     val driver: DriverInfo? = null,
     val error: DriverArchiveError? = null,
-    val cancelling: Boolean = false,
 ) {
     val isFinished: Boolean get() = driver != null || error != null
     val canCancel: Boolean get() =
-        asset != null && progress.phase == DriverImportPhase.DOWNLOADING && !isFinished && !cancelling
+        asset != null && progress.phase == DriverImportPhase.DOWNLOADING && !isFinished
 }
 
 @Immutable

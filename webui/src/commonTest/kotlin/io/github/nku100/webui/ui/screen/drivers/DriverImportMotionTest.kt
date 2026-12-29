@@ -8,6 +8,15 @@ import kotlin.test.assertNull
 
 class DriverImportMotionTest {
     @Test
+    fun systemDownloadNeverShowsByteProgressOrFillsAtHandoff() {
+        val downloading = DriverImportProgress(DriverImportPhase.DOWNLOADING, 1024, 1024)
+        assertNull(downloading.fraction)
+        val extracting = DriverImportProgress(DriverImportPhase.EXTRACTING, 7, 14)
+        assertNull(downloading.targetBefore(DriverImportUiState("file", extracting)))
+        assertEquals(.5f, extracting.fraction)
+    }
+
+    @Test
     fun unknownStageOnlyFillsOnSuccessfulTransition() {
         val reading = DriverImportProgress(DriverImportPhase.READING, 15)
         assertNull(reading.fraction)
@@ -25,7 +34,7 @@ class DriverImportMotionTest {
         val failed = DriverImportUiState("file", extracting, error = io.github.nku100.webui.data.DriverArchiveError.INVALID_ZIP)
         assertEquals(.35f, extracting.targetBefore(failed))
         val downloading = DriverImportProgress(DriverImportPhase.DOWNLOADING, 1, 500)
-        assertEquals(1f, downloading.targetBefore(failed))
+        assertNull(downloading.targetBefore(failed))
     }
 
     @Test
@@ -33,7 +42,7 @@ class DriverImportMotionTest {
         val downloading = DriverImportProgress(DriverImportPhase.DOWNLOADING, 1, 500)
         val saving = DriverImportProgress(DriverImportPhase.SAVING)
         assertEquals(1f, saving.fraction)
-        assertEquals(1f, downloading.targetBefore(DriverImportUiState("file", saving)))
+        assertNull(downloading.targetBefore(DriverImportUiState("file", saving)))
         assertEquals("17.4 MB", importSize(17_390_721))
         assertEquals("2.6 MB", importSize(2_590_074))
         assertEquals("1 KB", importSize(1_000))
