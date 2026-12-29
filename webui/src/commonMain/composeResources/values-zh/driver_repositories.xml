@@ -7,6 +7,9 @@
     <string name="repo_list_empty_summary">点击右上角菜单添加仓库</string>
     <string name="repo_list_imported">已导入 %1$d</string>
     <string name="repo_list_author">作者：%1$s</string>
+    <string name="repo_list_stars">星标数</string>
+    <string name="repo_list_expand">展开仓库简介</string>
+    <string name="repo_list_collapse">收起仓库简介</string>
     <string name="repo_list_loading">正在加载版本…</string>
     <string name="repo_list_failed">版本加载失败</string>
     <string name="repo_list_no_downloads">暂无可下载的驱动</string>

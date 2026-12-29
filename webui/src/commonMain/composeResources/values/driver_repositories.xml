@@ -7,6 +7,9 @@
     <string name="repo_list_empty_summary">Use the menu at the top right to add a repository</string>
     <string name="repo_list_imported">Imported %1$d</string>
     <string name="repo_list_author">Author: %1$s</string>
+    <string name="repo_list_stars">Stars</string>
+    <string name="repo_list_expand">Expand description</string>
+    <string name="repo_list_collapse">Collapse description</string>
     <string name="repo_list_loading">Loading releases…</string>
     <string name="repo_list_failed">Failed to load releases</string>
     <string name="repo_list_no_downloads">No downloadable drivers</string>

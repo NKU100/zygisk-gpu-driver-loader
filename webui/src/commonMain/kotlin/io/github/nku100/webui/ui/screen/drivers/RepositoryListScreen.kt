@@ -1,7 +1,10 @@
 package io.github.nku100.webui.ui.screen.drivers
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseInOutCubic
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,22 +29,25 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import io.github.nku100.webui.app.CatalogProblem
 import io.github.nku100.webui.app.ReleaseState
 import io.github.nku100.webui.data.DriverSources
@@ -64,8 +72,10 @@ import io.github.nku100.webui.generated.resources.driver_repository_save_failed
 import io.github.nku100.webui.generated.resources.more_options
 import io.github.nku100.webui.generated.resources.repo_list_add_defaults
 import io.github.nku100.webui.generated.resources.repo_list_author
+import io.github.nku100.webui.generated.resources.repo_list_collapse
 import io.github.nku100.webui.generated.resources.repo_list_empty
 import io.github.nku100.webui.generated.resources.repo_list_empty_summary
+import io.github.nku100.webui.generated.resources.repo_list_expand
 import io.github.nku100.webui.generated.resources.repo_list_failed
 import io.github.nku100.webui.generated.resources.repo_list_imported
 import io.github.nku100.webui.generated.resources.repo_list_input_hint
@@ -76,11 +86,14 @@ import io.github.nku100.webui.generated.resources.repo_list_open_history
 import io.github.nku100.webui.generated.resources.repo_list_remove
 import io.github.nku100.webui.generated.resources.repo_list_remove_confirm
 import io.github.nku100.webui.generated.resources.repo_list_remove_notice
+import io.github.nku100.webui.generated.resources.repo_list_stars
 import io.github.nku100.webui.platform.isAndroidPlatform
 import io.github.nku100.webui.platform.navigationBarBottomPadding
+import io.github.nku100.webui.platform.releaseDate
 import io.github.nku100.webui.ui.component.EditableInputField
 import io.github.nku100.webui.ui.component.GlassMenuButton
 import io.github.nku100.webui.ui.component.OverlayBackHandler
+import io.github.nku100.webui.ui.component.StatusTag
 import io.github.nku100.webui.ui.component.hideEditableInput
 import io.github.nku100.webui.ui.component.readEditableInputValue
 import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
@@ -109,6 +122,7 @@ import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.MoreCircle
+import top.yukonga.miuix.kmp.icon.symbol.Unstar
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -226,54 +240,121 @@ private fun RepositoryCard(repository: String, row: ReleaseState, imported: Int,
         onClick = onOpen,
         insideMargin = PaddingValues(16.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                repository.substringAfter('/'), modifier = Modifier.weight(1f),
-                fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            if (imported > 0) {
-                Text(stringResource(Res.string.repo_list_imported, imported), color = colorScheme.primary, fontSize = 12.sp)
-            }
-        }
-        Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(Res.string.repo_list_author, repository.substringBefore('/')),
-                modifier = Modifier.weight(1f), color = secondary, fontSize = 12.sp,
+                repository.substringAfter('/'), modifier = Modifier.weight(1f, fill = false),
+                fontSize = 17.sp, fontWeight = FontWeight(550), color = colorScheme.onSurface,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            if (row.stars != null) {
-                Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(15.dp), tint = secondary)
-                Text(row.stars.toString(), Modifier.padding(start = 4.dp), color = secondary, fontSize = 12.sp)
+            if (imported > 0) {
+                StatusTag(
+                    label = stringResource(Res.string.repo_list_imported, imported),
+                    backgroundColor = colorScheme.secondaryContainer.copy(alpha = 0.8f),
+                    contentColor = colorScheme.onSecondaryContainer,
+                    singleLine = true,
+                    fontSize = 12.sp,
+                )
             }
         }
-        HorizontalDivider(Modifier.padding(vertical = 10.dp))
-        Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            when (repositoryRowStatus(row)) {
-                RepositoryRowStatus.LATEST -> {
-                    val latest = requireNotNull(row.latest)
-                    val alpha = remember(latest.id) { Animatable(0f) }
-                    LaunchedEffect(latest.id) { alpha.animateTo(1f, tween(160)) }
-                    Row(
-                        Modifier.fillMaxWidth().graphicsLayer { this.alpha = alpha.value },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            latest.title.orEmpty(), Modifier.weight(1f),
-                            fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(latest.publishedAt.substringBefore('T'), color = secondary, fontSize = 12.sp, maxLines = 1)
-                    }
-                }
-                RepositoryRowStatus.LOADING -> {
-                    InfiniteProgressIndicator(Modifier.size(14.dp))
-                    Text(stringResource(Res.string.repo_list_loading), Modifier.padding(start = 8.dp), fontSize = 13.sp, color = secondary)
-                }
-                RepositoryRowStatus.FAILED -> Text(stringResource(Res.string.repo_list_failed), fontSize = 13.sp, color = secondary)
-                RepositoryRowStatus.HISTORY -> Text(stringResource(Res.string.repo_list_open_history), fontSize = 13.sp, color = colorScheme.primary)
-                RepositoryRowStatus.NO_DOWNLOADS -> Text(stringResource(Res.string.repo_list_no_downloads), fontSize = 13.sp, color = secondary)
-                RepositoryRowStatus.NO_RELEASES -> Text(stringResource(Res.string.repo_list_no_releases), fontSize = 13.sp, color = secondary)
+        Text(
+            stringResource(Res.string.repo_list_author, repository.substringBefore('/')),
+            modifier = Modifier.padding(top = 2.dp, bottom = 1.dp),
+            fontSize = 12.sp, fontWeight = FontWeight(550), color = secondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (row.description.isNotBlank()) RepositoryDescription(row.description)
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 8.dp),
+            thickness = 0.5.dp,
+            color = colorScheme.outline.copy(alpha = 0.5f),
+        )
+        RepositoryFooter(row)
+    }
+}
+
+@Composable
+private fun RepositoryDescription(description: String) {
+    var expanded by rememberSaveable(description) { mutableStateOf(false) }
+    var overflows by remember(description) { mutableStateOf(false) }
+    val progress = animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = if (expanded) tween(280) else tween(320, easing = EaseInOutCubic),
+        label = "Repository description",
+    )
+    val showFull by remember { derivedStateOf { progress.value > 0f } }
+    val toggle = if (overflows) {
+        Modifier.clickable(
+            interactionSource = null,
+            indication = null,
+            onClickLabel = stringResource(if (expanded) Res.string.repo_list_collapse else Res.string.repo_list_expand),
+        ) { expanded = !expanded }.clipToBounds()
+    } else Modifier
+    // Keep drawing the full text while shrinking. Switch to the ellipsis only at the last frame.
+    Layout(
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp).then(toggle),
+        content = {
+            Text(
+                description, fontSize = 14.sp, color = colorScheme.onSurfaceVariantSummary,
+                maxLines = 4, overflow = TextOverflow.Ellipsis,
+                onTextLayout = { overflows = it.hasVisualOverflow },
+            )
+            if (showFull) Text(description, fontSize = 14.sp, color = colorScheme.onSurfaceVariantSummary)
+        },
+    ) { texts, constraints ->
+        val summary = texts.first().measure(constraints)
+        val visible = texts.getOrNull(1)?.measure(constraints) ?: summary
+        layout(summary.width, lerp(summary.height, visible.height, progress.value)) {
+            visible.placeRelative(0, 0)
+        }
+    }
+}
+
+@Composable
+private fun RepositoryFooter(row: ReleaseState) {
+    val secondary = colorScheme.onSurfaceVariantSummary
+    val latest = row.latest
+    val alpha = remember(latest?.id) { Animatable(if (latest == null) 1f else 0f) }
+    LaunchedEffect(latest?.id) { if (latest != null) alpha.animateTo(1f, tween(160)) }
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 16.dp).graphicsLayer { this.alpha = alpha.value },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            val status = repositoryRowStatus(row)
+            if (status == RepositoryRowStatus.LOADING) {
+                InfiniteProgressIndicator(Modifier.size(14.dp))
+                Spacer(Modifier.size(8.dp))
             }
+            val version = when (status) {
+                RepositoryRowStatus.LATEST -> latest?.title.orEmpty()
+                RepositoryRowStatus.LOADING -> stringResource(Res.string.repo_list_loading)
+                RepositoryRowStatus.FAILED -> stringResource(Res.string.repo_list_failed)
+                RepositoryRowStatus.HISTORY -> stringResource(Res.string.repo_list_open_history)
+                RepositoryRowStatus.NO_DOWNLOADS -> stringResource(Res.string.repo_list_no_downloads)
+                RepositoryRowStatus.NO_RELEASES -> stringResource(Res.string.repo_list_no_releases)
+            }
+            Text(
+                version, modifier = Modifier.weight(1f, fill = false),
+                color = if (status == RepositoryRowStatus.HISTORY) colorScheme.primary else secondary,
+                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            repositoryStarLabel(row.stars)?.let { label ->
+                Icon(
+                    MiuixIcons.Symbol.Unstar.toImageVector(),
+                    contentDescription = stringResource(Res.string.repo_list_stars),
+                    modifier = Modifier.padding(start = 12.dp).size(14.dp).offset(y = (-0.5).dp),
+                    tint = secondary,
+                )
+                Text(label, Modifier.padding(start = 4.dp), color = secondary, fontSize = 12.sp, maxLines = 1)
+            }
+        }
+        if (latest != null) {
+            val language = LocalLocale.current.language
+            val date = remember(latest.publishedAt, language) {
+                releaseDate(latest.publishedAt.substringBefore('T'), language)
+            }
+            if (date.isNotEmpty()) Text(date, color = secondary, fontSize = 12.sp, maxLines = 1)
         }
     }
 }

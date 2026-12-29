@@ -9,6 +9,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.nku100.webui.generated.resources.Res
@@ -42,12 +43,13 @@ fun StatusTag(
     contentColor: Color,
     modifier: Modifier = Modifier,
     singleLine: Boolean = false,
+    fontSize: TextUnit = 11.sp,
 ) {
     Text(
         text = label,
         maxLines = if (singleLine) 1 else Int.MAX_VALUE,
         overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip,
-        fontSize = 11.sp,
+        fontSize = fontSize,
         fontWeight = FontWeight(750),
         color = contentColor,
         modifier = modifier

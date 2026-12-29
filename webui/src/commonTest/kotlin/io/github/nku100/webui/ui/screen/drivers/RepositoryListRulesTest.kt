@@ -7,6 +7,7 @@ import io.github.nku100.webui.data.DriverImportSource
 import io.github.nku100.webui.data.DriverImportSourceKind
 import io.github.nku100.webui.data.DriverInfo
 import io.github.nku100.webui.data.ReleaseRef
+import io.github.nku100.webui.platform.releaseDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -40,6 +41,27 @@ class RepositoryListRulesTest {
         assertEquals(RepositoryRowStatus.LOADING, repositoryRowStatus(ReleaseState(loading = true)))
         assertEquals(RepositoryRowStatus.FAILED, repositoryRowStatus(ReleaseState(failure = CatalogProblem())))
         assertEquals(RepositoryRowStatus.HISTORY, repositoryRowStatus(ReleaseState(hasMore = true)))
+    }
+
+    @Test
+    fun releaseDateFormattingPreservesThePublishedDayInBothLanguages() {
+        assertEquals("2026年2月1日", releaseDate("2026-02-01", "zh"))
+        assertEquals("Feb 1, 2026", releaseDate("2026-02-01", "en"))
+        assertEquals("", releaseDate("", "en"))
+    }
+
+    @Test
+    fun compactStarsHideMissingCountsAndNeverRoundUpToTheNextMilestone() {
+        assertEquals(null, repositoryStarLabel(null))
+        assertEquals(null, repositoryStarLabel(0))
+        assertEquals("999", repositoryStarLabel(999))
+        assertEquals("1k", repositoryStarLabel(1_000))
+        assertEquals("1.5k", repositoryStarLabel(1_572))
+        assertEquals("99.9k", repositoryStarLabel(99_999))
+        assertEquals("105k", repositoryStarLabel(105_999))
+        assertEquals("999k", repositoryStarLabel(999_999))
+        assertEquals("1M", repositoryStarLabel(1_000_000))
+        assertEquals("2.9M", repositoryStarLabel(2_999_999))
     }
 
     @Test

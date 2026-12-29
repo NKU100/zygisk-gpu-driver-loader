@@ -17,6 +17,16 @@ internal fun DriversUiState.repositoryImportCounts(): Map<String, Int> {
 
 internal enum class RepositoryRowStatus { LATEST, LOADING, FAILED, HISTORY, NO_DOWNLOADS, NO_RELEASES }
 
+internal fun repositoryStarLabel(stars: Int?): String? {
+    if (stars == null || stars <= 0) return null
+    if (stars < 1_000) return stars.toString()
+    val unit = if (stars < 1_000_000) 1_000 else 1_000_000
+    val suffix = if (unit == 1_000) "k" else "M"
+    val whole = stars / unit
+    val decimal = stars % unit / (unit / 10)
+    return if (whole >= 100 || decimal == 0) "$whole$suffix" else "$whole.$decimal$suffix"
+}
+
 internal fun missingDefaultRepositories(repositories: List<String>): List<String> {
     val existing = repositories.mapNotNull(DriverSources::identity).toSet()
     return DriverSources.defaults.filter { DriverSources.identity(it) !in existing }
