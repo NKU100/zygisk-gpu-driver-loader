@@ -184,6 +184,60 @@ class DriverZipIntegrationTest {
     }
 
     @Test
+    fun lostStageMoveReplyDoesNotOrphanTheDriver() = runBlocking {
+        sandbox {
+            loseMoveReply { ".stage-" in it }
+            val driver = assertIs<DriverImportResult.Accepted>(importArchive()).driver
+            verifyPublished(driver)
+            assertEquals(driver, assertIs<DriverImportResult.Accepted>(importArchive(time = 2L)).driver)
+            assertClean()
+        }
+    }
+
+    @Test
+    fun realIndexFailureStillRollsBackARecoveredStageMove() = runBlocking {
+        sandbox {
+            loseMoveReply { ".stage-" in it }
+            intercept = { command ->
+                if (command.startsWith("mv ") && "index.json" in command) ShellResult(1, "", "denied") else null
+            }
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertTrue(root.listFiles()!!.isEmpty())
+            assertClean()
+        }
+    }
+
+    @Test
+    fun lostIndexMoveReplyDoesNotRollBackPublishedFiles() = runBlocking {
+        sandbox {
+            loseMoveReply { "index.json" in it }
+            val driver = assertIs<DriverImportResult.Accepted>(importArchive()).driver
+            verifyPublished(driver)
+            assertEquals(driver, assertIs<DriverImportResult.Accepted>(importArchive(time = 2L)).driver)
+            assertClean()
+        }
+    }
+
+    @Test
+    fun uncertainIndexMoveNeverDeletesThePublishedDirectory() = runBlocking {
+        sandbox {
+            loseMoveReply {
+                if ("index.json" !in it) return@loseMoveReply false
+                intercept = { command ->
+                    if (command.startsWith("rm ")) null else ShellResult(-1, "", "root offline")
+                }
+                true
+            }
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            intercept = { null }
+            val record = DriverRepository.readIndex(execute).single()
+            verifyPublished(record.info())
+            assertEquals(record.info(), assertIs<DriverImportResult.Accepted>(importArchive()).driver)
+            assertClean()
+        }
+    }
+
+    @Test
     fun detectsChangesAfterBatchCopyBeforePublishing() = runBlocking {
         sandbox {
             index.writeText("[]")
@@ -244,6 +298,11 @@ class DriverZipIntegrationTest {
         val stage = File(root, ".stage-abc")
         val commands = mutableListOf<String>()
         var intercept: (String) -> ShellResult? = { null }
+        private var loseReply: ((String) -> Boolean)? = null
+
+        fun loseMoveReply(matches: (String) -> Boolean) {
+            loseReply = { command -> "mv " in command && matches(command) }
+        }
 
         init {
             if (original != null) original.copyTo(archive)
@@ -270,7 +329,11 @@ class DriverZipIntegrationTest {
                     .replace("chown 0:0", ":")
                 val process = ProcessBuilder("/bin/sh", "-c", hostCommand).redirectErrorStream(true).start()
                 val output = process.inputStream.bufferedReader().use { it.readText() }
-                ShellResult(process.waitFor(), output, "")
+                val exit = process.waitFor()
+                if (exit == 0 && loseReply?.invoke(command) == true) {
+                    loseReply = null
+                    ShellResult(-1, "", "lost reply after successful move")
+                } else ShellResult(exit, output, "")
             }
         }
 
@@ -307,6 +370,7 @@ class DriverZipIntegrationTest {
         }
 
         fun assertClean() {
+            assertTrue(loseReply == null, "Expected a successful move to lose its reply")
             assertTrue(root.listFiles()!!.none { it.name.startsWith('.') })
             assertEquals(listOf(archive), cache.listFiles()!!.toList())
         }

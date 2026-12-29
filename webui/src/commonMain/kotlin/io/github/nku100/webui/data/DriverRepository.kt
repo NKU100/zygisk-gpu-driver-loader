@@ -319,13 +319,12 @@ object DriverRepository {
                         existing
                     }
                     if (updated != existing) {
-                        val preparedIndex = prepareIndex(
+                        commitIndex(
                             latest.map { record ->
                                 if (record.driverId == updated.driverId) updated else record
                             },
                             execute,
                         )
-                        commitIndex(preparedIndex, execute)
                     }
                     return@mutate DriverImportResult.Accepted(updated.info())
                 }
@@ -340,12 +339,18 @@ object DriverRepository {
                     archiveSha256 = staged.archiveSha256.lowercase(),
                     source = normalizedSource,
                 )
-                val preparedIndex = prepareIndex(latest + record, execute)
-                commitIndex(preparedIndex, execute) {
-                    checked(
-                        "test ! -e ${quote(final)} && test ! -L ${quote(final)} && mv ${quote(stage)} ${quote(final)}",
-                        execute,
-                    )
+                commitIndex(latest + record, execute) {
+                    val from = quote(stage)
+                    val to = quote(final)
+                    try {
+                        checked("test ! -e $to && test ! -L $to && mv $from $to", execute)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // A lost shell reply can follow a successful rename. Never adopt an occupied path.
+                        checked("test ! -e $from && test ! -L $from && test -d $to && test ! -L $to", execute)
+                        verifyDriverFiles(final, staged.fileHashes, execute, isStaged = false)
+                    }
                     ownsStage = false
                     final
                 }
@@ -364,17 +369,27 @@ object DriverRepository {
 
     // Once a directory moves, cancellation must not interrupt the index swap or its rollback.
     private suspend fun commitIndex(
-        prepared: String,
+        records: List<DriverRecord>,
         execute: RootCommand,
         moveStage: suspend () -> String? = { null },
     ) {
+        val prepared = prepareIndex(records, execute)
         try {
             currentCoroutineContext().ensureActive()
             withContext(NonCancellable) {
                 val moved = moveStage()
                 try {
                     checked("mv ${quote(prepared)} ${quote(indexPath)}", execute)
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (failure: Exception) {
+                    // Only a still-present source proves the swap didn't happen. An unreachable
+                    // shell must never cause us to remove files the new index may already reference.
+                    val pending = quote(prepared)
+                    if (execute("test -f $pending && test ! -L $pending").errno != 0) {
+                        if (readIndex(execute) == records) return@withContext
+                        throw failure
+                    }
                     if (moved != null) {
                         try {
                             checked("rm -rf ${quote(moved)}", execute)
