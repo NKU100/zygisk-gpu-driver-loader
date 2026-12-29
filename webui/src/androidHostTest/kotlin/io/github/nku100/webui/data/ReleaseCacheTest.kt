@@ -33,7 +33,7 @@ class ReleaseCacheTest {
 
         fun cache() = ReleaseCache(base.path, this) { command ->
             // Exercise serial interleavings on hosts without the Android flock applet.
-            val process = ProcessBuilder("/bin/sh", "-c", "flock() { :; }\n$command").start()
+            val process = ProcessBuilder("/bin/sh", "-c", "flock() { : >&9; }\n$command").start()
             val message = process.errorStream.bufferedReader().readText()
             ShellResult(process.waitFor(), process.inputStream.bufferedReader().readText(), message)
         }

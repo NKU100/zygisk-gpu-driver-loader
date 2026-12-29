@@ -52,9 +52,10 @@ internal class ReleaseCache(
               set -e
               umask 077
               mkdir -p ${quote(root)}
-              exec 9>${quote("$root/.lock")}
-              flock 9
-              $body
+              {
+                flock 9
+                $body
+              } 9>${quote("$root/.lock")}
             )
         """.trimIndent())
         if (result.errno == 73) throw CacheConflict()
