@@ -57,6 +57,7 @@ object DriverRepository {
     private const val HELPER_CLASS = "io.github.nku100.gpudriver.DriverHelper"
     private const val HELPER_DEX = "driver-helper.dex"
     private const val APP_PROCESS = "/system/bin/app_process"
+    private const val FILE_CHECK_BATCH_SIZE = 8
 
     internal suspend fun importDriverZip(
         path: String,
@@ -302,30 +303,13 @@ object DriverRepository {
             if (parseMeta(stagedMeta) != staged.metaJson) {
                 throw DriverStoreException(DriverArchiveError.INVALID_META_JSON_ENTRY)
             }
-            for ((name, expectedHash) in staged.fileHashes) {
-                val path = quote("$stage/$name")
-                val library = name.endsWith(".so")
-                val command = "test -f $path && test ! -L $path && sha256sum $path" +
-                    if (library) " && od -An -v -t x1 -N ${DriverElfHeader.SIZE} $path" else ""
-                val output = checked(command, execute).stdout
-                if (library && !DriverElfHeader.isArm64Library(parseHexBytes(output.substringAfter('\n', "")))) {
-                    throw DriverStoreException(DriverArchiveError.UNSUPPORTED_ABI)
-                }
-                if (!output.substringBefore(' ').equals(expectedHash, ignoreCase = true)) {
-                    throw DriverStoreException(DriverArchiveError.TRANSFER_FAILED)
-                }
-            }
+            verifyDriverFiles(stage, staged.fileHashes, execute, isStaged = true)
             return RepositoryMutationGuard.mutate {
                 val latest = readIndex(execute)
                 val existing = latest.firstOrNull { it.driverId == driver.driverId }
                 if (existing != null) {
                     checked("test -d ${quote(final)} && test ! -L ${quote(final)}", execute)
-                    for ((name, expectedHash) in staged.fileHashes) {
-                        val path = quote("$final/$name")
-                        val installedHash = checked("test -f $path && test ! -L $path && sha256sum $path", execute)
-                            .stdout.substringBefore(' ').lowercase()
-                        if (installedHash != expectedHash) throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
-                    }
+                    verifyDriverFiles(final, staged.fileHashes, execute, isStaged = false)
                     val updated = if (
                         existing.source.kind == DriverImportSourceKind.UNKNOWN &&
                         normalizedSource.kind != DriverImportSourceKind.UNKNOWN
@@ -409,6 +393,38 @@ object DriverRepository {
     private suspend fun discardPreparedIndex(prepared: String, execute: RootCommand) {
         withContext(NonCancellable) {
             runCatching { execute("rm -f ${quote(prepared)}") }
+        }
+    }
+
+    private suspend fun verifyDriverFiles(
+        directory: String,
+        hashes: Map<String, String>,
+        execute: RootCommand,
+        isStaged: Boolean,
+    ) {
+        val mismatch = if (isStaged) DriverArchiveError.TRANSFER_FAILED else DriverArchiveError.STORAGE_ERROR
+        // Bound both the su argument and the WebView reply. Using stdin keeps filenames out of the delimited output.
+        for (batch in hashes.entries.chunked(FILE_CHECK_BATCH_SIZE)) {
+            val command = batch.joinToString(" && printf '!' && ") { (name, _) ->
+                val path = quote("$directory/$name")
+                val check = "test -f $path && test ! -L $path && sha256sum < $path"
+                if (isStaged && name.endsWith(".so")) {
+                    "$check && od -An -v -t x1 -N ${DriverElfHeader.SIZE} $path"
+                } else check
+            }
+            val results = checked(command, execute).stdout.split('!')
+            if (results.size != batch.size) throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
+            for ((index, entry) in batch.withIndex()) {
+                val output = results[index]
+                if (isStaged && entry.key.endsWith(".so")) {
+                    val header = parseHexBytes(output.substringAfter('\n', ""))
+                    if (header.size != DriverElfHeader.SIZE || !DriverElfHeader.isArm64Library(header)) {
+                        throw DriverStoreException(DriverArchiveError.UNSUPPORTED_ABI)
+                    }
+                }
+                val hash = output.substringBefore('\n').substringBefore(' ')
+                if (!hash.equals(entry.value, ignoreCase = true)) throw DriverStoreException(mismatch)
+            }
         }
     }
 

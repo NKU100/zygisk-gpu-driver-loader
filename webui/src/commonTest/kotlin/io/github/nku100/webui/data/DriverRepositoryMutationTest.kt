@@ -549,13 +549,17 @@ private class InMemoryRootShell {
                 files[path] = files.getValue(path) + Base64.decode(args[1])
                 ok()
             }
-            command.contains(" && sha256sum ") -> files[args.first()]?.let { bytes ->
-                val hash = "${Sha256.digestHex(bytes)}  ${args.first()}\n"
-                val header = if (" && od -An " in command) {
-                    bytes.take(64).joinToString(" ") { it.toUByte().toString(16).padStart(2, '0') }
-                } else ""
-                ok(hash + header)
-            } ?: failed()
+            command.contains(" && sha256sum ") -> {
+                val results = command.split(" && printf '!' && ").map { check ->
+                    val path = quoted.find(check)!!.groupValues[1]
+                    val bytes = files[path] ?: return failed()
+                    val header = if (" && od -An " in check) {
+                        bytes.take(64).joinToString(" ") { it.toUByte().toString(16).padStart(2, '0') }
+                    } else ""
+                    "${Sha256.digestHex(bytes)}  -\n$header"
+                }
+                ok(results.joinToString("!"))
+            }
             command.startsWith("test -f ") -> if (args.all { it in files }) ok() else failed()
             command.startsWith("test -d ") -> if (args.first() in directories) ok() else failed()
             command.startsWith("test -e ") -> if (args.first() in directories || args.first() in files) ok() else failed()

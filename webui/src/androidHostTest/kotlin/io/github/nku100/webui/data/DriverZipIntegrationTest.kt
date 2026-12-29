@@ -46,13 +46,64 @@ class DriverZipIntegrationTest {
     }
 
     @Test
-    fun verifiesEachStagedLibraryInOneRootCallBeforePublishing() = runBlocking {
+    fun batchesStagedAndInstalledFileChecksWithoutMixingFileNamesIntoResults() = runBlocking {
+        sandbox(dependencies = listOf("lib !'helper.so", "libother.so")) {
+            val driver = assertIs<DriverImportResult.Accepted>(importArchive()).driver
+            verifyPublished(driver)
+            assertEquals(1, commands.count { "sha256sum" in it })
+
+            commands.clear()
+            assertEquals(driver, assertIs<DriverImportResult.Accepted>(importArchive(time = 2L)).driver)
+            assertEquals(2, commands.count { "sha256sum" in it })
+            assertClean()
+        }
+    }
+
+    @Test
+    fun rejectsDamageInTheLastBatchAndPreservesTheInstalledDriver() = runBlocking {
+        sandbox(dependencies = (1..7).map { "libdep$it.so" }) {
+            val driver = assertIs<DriverImportResult.Accepted>(importArchive()).driver
+            assertEquals(2, commands.count { "sha256sum" in it })
+            val savedIndex = index.readBytes()
+            intercept = { command ->
+                if ("sha256sum" in command && ".stage-" in command && "libdep7.so" in command) {
+                    File(stage, "libdep7.so").appendText("changed")
+                }
+                null
+            }
+            assertRejected(DriverArchiveError.TRANSFER_FAILED)
+            assertContentEquals(savedIndex, index.readBytes())
+            verifyPublished(driver)
+            assertClean()
+        }
+    }
+
+    @Test
+    fun rejectsSymlinkInTheMiddleOfABatchEvenWhenItsContentsMatch() = runBlocking {
+        sandbox(dependencies = listOf("last.so")) {
+            intercept = { command ->
+                if ("sha256sum" in command && "libtest.so" in command) {
+                    val library = File(stage, "libtest.so").toPath()
+                    val copy = Files.move(library, File(temp, "copy").toPath())
+                    Files.createSymbolicLink(library, copy)
+                }
+                null
+            }
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertFalse(index.exists())
+            assertClean()
+        }
+    }
+
+    @Test
+    fun rejectsMissingBatchResultsEvenWhenTheShellReportsSuccess() = runBlocking {
         sandbox {
-            assertIs<DriverImportResult.Accepted>(importArchive())
-            val calls = commands.filter { ".stage-" in it && "libtest.so" in it && "chown " !in it }
-            assertEquals(1, calls.size)
-            val call = calls.single()
-            assertTrue(listOf("test -f", "test ! -L", "sha256sum", "od -An").all { it in call })
+            intercept = { command ->
+                if ("sha256sum" in command) ShellResult(0, "", "") else null
+            }
+            assertRejected(DriverArchiveError.STORAGE_ERROR)
+            assertFalse(index.exists())
+            assertClean()
         }
     }
 
@@ -171,17 +222,21 @@ class DriverZipIntegrationTest {
         }
     }
 
-    private suspend fun sandbox(original: File? = null, block: suspend Sandbox.() -> Unit) {
+    private suspend fun sandbox(
+        original: File? = null,
+        dependencies: List<String> = emptyList(),
+        block: suspend Sandbox.() -> Unit,
+    ) {
         val temp = Files.createTempDirectory("driver-import-").toFile().canonicalFile
         try {
-            Sandbox(temp, original).block()
+            Sandbox(temp, original, dependencies).block()
         } finally {
             if (original == null || System.getenv("GPU_DRIVER_KEEP_TEST_OUTPUT") != "true") temp.deleteRecursively()
             else println("Retained published driver in $temp")
         }
     }
 
-    private class Sandbox(val temp: File, original: File?) {
+    private class Sandbox(val temp: File, original: File?, dependencies: List<String>) {
         val root = File(temp, "drivers").apply { mkdir() }
         private val cache = File(temp, "app cache").apply { mkdir() }
         private val archive = File(cache, "Driver O'Brien.zip")
@@ -200,6 +255,7 @@ class DriverZipIntegrationTest {
                 }
                 add("meta.json", """{"libraryName":"libtest.so","abi":"arm64-v8a"}""".encodeToByteArray())
                 add("libtest.so", arm64ElfHeader() + kotlin.random.Random(42).nextBytes(155_503))
+                for (name in dependencies) add(name, arm64ElfHeader() + name.encodeToByteArray())
                 add("docs/note", "extra".encodeToByteArray())
             }
         }
