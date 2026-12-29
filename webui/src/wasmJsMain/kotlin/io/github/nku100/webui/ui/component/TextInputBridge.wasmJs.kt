@@ -439,6 +439,18 @@ internal actual fun EditableInputField(
 ) {
     val density = LocalDensity.current.density
     val colors = MiuixTheme.colorScheme
+    val onEdit by rememberUpdatedState(onValueChange)
+    DisposableEffect(enabled) {
+        // The DOM field owns the selection and composing text. Mirror its edits
+        // without assigning back to field.value, which would reset both.
+        val listener: (Event) -> Unit = { event ->
+            if ((event.target as? HTMLElement)?.id == "miuix-text-input-bridge") {
+                onEdit(readMiuixTextInput().toString())
+            }
+        }
+        if (enabled) document.addEventListener("input", listener)
+        onDispose { document.removeEventListener("input", listener) }
+    }
 
     Box(modifier = modifier.fillMaxWidth()) {
         TextField(
