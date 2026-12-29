@@ -1,0 +1,32 @@
+<resources>
+    <string name="repo_list_add_defaults">添加默认仓库</string>
+    <string name="repo_list_remove">移除仓库</string>
+    <string name="repo_list_remove_confirm">移除</string>
+    <string name="repo_list_remove_notice">移除仓库不会影响已导入的驱动。</string>
+    <string name="repo_list_empty">尚未添加仓库</string>
+    <string name="repo_list_empty_summary">点击右上角菜单添加仓库</string>
+    <string name="repo_list_imported">已导入 %1$d</string>
+    <string name="repo_list_author">作者：%1$s</string>
+    <string name="repo_list_loading">正在加载版本…</string>
+    <string name="repo_list_failed">版本加载失败</string>
+    <string name="repo_list_no_downloads">暂无可下载的驱动</string>
+    <string name="repo_list_no_releases">暂无发布版本</string>
+    <string name="repo_list_open_history">查看历史版本</string>
+    <string name="repo_list_input_hint">输入 owner/repo、GitHub 仓库地址或 Releases 页面地址。</string>
+    <string name="repo_load_failed">加载失败</string>
+    <string name="repo_load_retry">下拉重试</string>
+    <string name="repo_load_message">部分版本信息加载失败，请检查网络后重试。</string>
+    <string name="repo_limit_title">GitHub 请求次数已达上限</string>
+    <string name="repo_limit_empty">请求次数已达上限</string>
+    <string name="repo_limit_frequent">请求过于频繁</string>
+    <string name="repo_limit_message">请于 %1$s 后重试</string>
+    <string name="repo_limit_wait">请稍后重试</string>
+    <string name="repo_limit_github">GitHub 请求过于频繁</string>
+    <string name="repo_refresh_hint">下拉刷新以获取最新版本</string>
+    <string name="repo_no_zips_hint">未找到支持的 ZIP 文件</string>
+    <string name="repo_history_next">上滑继续查找</string>
+    <string name="repo_history_retry">加载更多版本失败，点击重试</string>
+    <string name="repo_download_count">%1$s · 下载 %2$d 次</string>
+    <string name="repo_full_notes">查看完整说明</string>
+    <string name="repo_open_link">在 GitHub 打开仓库</string>
+</resources>
