@@ -106,6 +106,22 @@ class ReleaseNotesTest {
     }
 
     @Test
+    fun fencedHtmlIsLiteralEvenInsideARealCollapsibleSection() {
+        val example = "<details><summary>Example</summary>\n<img src='demo'>\n</details>"
+        val text = "```html\n$example\n```\n<details><summary>Real</summary>\n~~~xml\n$example\n~~~~\n</details>"
+        val document = parseNotes(text)
+        assertEquals(listOf("Real"), document.sections.map { it.summary })
+        assertEquals("```html\n$example\n```", document.blocks.first().markdown)
+        assertEquals("~~~xml\n$example\n~~~~", document.sections.single().body)
+    }
+
+    @Test
+    fun previewShowsTheAlertNameWithoutItsMarkdownDelimiters() {
+        assertEquals("WARNING Test on Adreno", releaseSummary("> [!WARNING]\n> Test on Adreno"))
+        assertEquals("foo_bar.so #123", releaseSummary("foo_bar.so #123"))
+    }
+
+    @Test
     fun malformedAndNestedDetailsRemainReadable() {
         val malformed = parseNotes("start<details><summary>Heading</summary>body")
         assertTrue(malformed.blocks.any { "body" in it.markdown.orEmpty() })

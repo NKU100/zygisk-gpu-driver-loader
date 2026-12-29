@@ -3,6 +3,7 @@ package io.github.nku100.webui.ui.screen.drivers
 import io.github.nku100.webui.data.DriverSources
 
 internal const val RELEASE_SUMMARY_MAX_CHARS = 280
+private val alertMarker = Regex("\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)]", RegexOption.IGNORE_CASE)
 
 internal data class ReleaseSummaryResult(val text: String, val isTruncated: Boolean)
 
@@ -127,6 +128,14 @@ internal fun releaseSummaryResult(text: String): ReleaseSummaryResult {
             continue
         }
 
+        if (character == '[' && text.getOrNull(index + 1) == '!') {
+            val marker = alertMarker.matchAt(text, index)
+            if (marker != null) {
+                add(marker.groupValues[1])
+                index = marker.range.last + 1
+                continue
+            }
+        }
         val image = text.startsWith("![", index)
         val labelStart = index + if (image) 2 else 1
         if ((image || character == '[') && labelStart <= text.length) {
@@ -175,7 +184,12 @@ internal fun releaseSummaryResult(text: String): ReleaseSummaryResult {
             }
         }
 
-        if (character in "`*_~#>|" || (character == '[' && text.getOrNull(index + 2) == ']')) {
+        val literal = when (character) {
+            '_' -> text.getOrNull(index - 1)?.isLetterOrDigit() == true && text.getOrNull(index + 1)?.isLetterOrDigit() == true
+            '#' -> text.getOrNull(index + 1)?.isDigit() == true
+            else -> false
+        }
+        if (!literal && character in "`*_~#>|") {
             index++
             continue
         }
@@ -258,8 +272,28 @@ internal data class NotesSection(val summary: String, val body: String)
 internal data class NotesBlock(val markdown: String? = null, val detailIndex: Int? = null)
 internal data class NotesDocument(val blocks: List<NotesBlock>, val sections: List<NotesSection>)
 
+// Exclude fenced code from HTML processing without building Markdown trees for
+// closed sections. A closing fence may be longer than the opening one.
+private fun protectCode(text: String, literalAngle: String): String {
+    if ('<' !in text || ("```" !in text && "~~~" !in text)) return text
+    val fence = Regex(" {0,3}(`{3,}|~{3,})(.*)")
+    var open: String? = null
+    return text.lineSequence().joinToString("\n") { line ->
+        val marker = fence.matchEntire(line)
+        val active = open
+        if (marker != null) {
+            val delimiter = marker.groupValues[1]
+            if (active == null) open = delimiter
+            else if (delimiter.startsWith(active) && marker.groupValues[2].isBlank()) open = null
+        }
+        if (active != null || open != null) line.replace("<", literalAngle) else line
+    }
+}
+
 internal fun parseNotes(text: String): NotesDocument {
-    val source = text
+    val literalAngle = generateSequence("\uE000") { it + it }.first { it !in text }
+    fun clean(value: String) = cleanHtml(value).replace(literalAngle, "<").trim()
+    val source = protectCode(text, literalAngle)
         .replace(Regex("(?is)<script\\b[^>]*>.*?</script\\s*>"), "")
         .replace(Regex("(?is)<style\\b[^>]*>.*?</style\\s*>"), "")
         .replace(Regex("(?is)<img\\b[^>]*alt\\s*=\\s*(['\"])(.*?)\\1[^>]*>"), "$2 ")
@@ -271,7 +305,7 @@ internal fun parseNotes(text: String): NotesDocument {
     val tag = Regex("(?is)<details\\b[^>]*>|</details\\s*>")
     while (cursor < source.length) {
         val open = opening.find(source, cursor) ?: break
-        cleanHtml(source.substring(cursor, open.range.first)).trim().takeIf(String::isNotBlank)?.let { blocks += NotesBlock(markdown = it) }
+        clean(source.substring(cursor, open.range.first)).takeIf(String::isNotBlank)?.let { blocks += NotesBlock(markdown = it) }
         var depth = 1
         var scan = open.range.last + 1
         var close: MatchResult? = null
@@ -292,14 +326,14 @@ internal fun parseNotes(text: String): NotesDocument {
         val summary = summaryMatch?.groupValues?.get(1)
             ?.replace(Regex("(?i)</?(?:b|strong)>"), "**")
             ?.replace(Regex("!?\\[([^]]*)]\\([^)]+\\)"), "$1")
-            ?.let(::cleanHtml)?.trim().orEmpty()
-        val body = cleanHtml(if (summaryMatch == null) inside else inside.removeRange(summaryMatch.range)).trim()
+            ?.let(::clean).orEmpty()
+        val body = clean(if (summaryMatch == null) inside else inside.removeRange(summaryMatch.range))
         val index = sections.size
         sections += NotesSection(summary, body)
         blocks += NotesBlock(detailIndex = index)
         cursor = close.range.last + 1
     }
-    cleanHtml(source.substring(cursor)).trim().takeIf(String::isNotBlank)?.let { blocks += NotesBlock(markdown = it) }
+    clean(source.substring(cursor)).takeIf(String::isNotBlank)?.let { blocks += NotesBlock(markdown = it) }
     val referenceDefinitions = markdownReferenceDefinitions(text)
     if (referenceDefinitions.isNotBlank()) {
         for (index in blocks.indices) blocks[index] = blocks[index].copy(markdown = blocks[index].markdown?.let { "$it\n\n$referenceDefinitions" })
