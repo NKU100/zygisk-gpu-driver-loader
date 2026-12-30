@@ -67,6 +67,39 @@ class DriverZipIntegrationTest {
     }
 
     @Test
+    fun concurrentImportKeepsTheWinnersFilesAndProvenance() = runBlocking {
+        sandbox {
+            val first = assertIs<DriverImportResult.Accepted>(importArchive()).driver
+            val installed = File(root, first.driverId)
+            val savedIndex = index.readBytes()
+            val winner = File(temp, "winner")
+            val winnerIndex = File(temp, "winner.json")
+            check(installed.renameTo(winner))
+            check(index.renameTo(winnerIndex))
+
+            // The other process wins at the last unprotected point before publication.
+            rewriteShell = { command ->
+                if (".stage-" in command && "mv " in command && winner.exists()) {
+                    val operation = if ("flock 9" in command) "flock 9" else "mv "
+                    val publish = "mv '$winner' '$installed' && mv '$winnerIndex' '$index'"
+                    command.replaceFirst(operation, "$publish && $operation")
+                } else command
+            }
+            val second = importArchive(
+                time = 2L,
+                source = DriverImportSource(DriverImportSourceKind.ONLINE_RELEASE, "owner/repo", "v2"),
+            )
+            assertFalse(winner.exists())
+            assertEquals(listOf(first), DriverRepository.listStored(execute))
+            verifyPublished(first)
+            assertContentEquals(savedIndex, index.readBytes())
+            assertEquals(first, assertIs<DriverImportResult.Accepted>(second).driver)
+            assertEquals(first, assertIs<DriverImportResult.Accepted>(importArchive(time = 3L)).driver)
+            assertClean()
+        }
+    }
+
+    @Test
     fun batchesStagedAndInstalledFileChecksWithoutMixingFileNamesIntoResults() = runBlocking {
         sandbox(dependencies = listOf("lib !'helper.so", "libother.so")) {
             val driver = assertIs<DriverImportResult.Accepted>(importArchive()).driver
@@ -271,7 +304,7 @@ class DriverZipIntegrationTest {
     }
 
     @Test
-    fun lostStageMoveReplyDoesNotOrphanTheDriver() = runBlocking {
+    fun lostPublicationReplyDoesNotOrphanTheDriver() = runBlocking {
         sandbox {
             loseMoveReply { ".stage-" in it }
             val driver = assertIs<DriverImportResult.Accepted>(importArchive()).driver
@@ -282,25 +315,30 @@ class DriverZipIntegrationTest {
     }
 
     @Test
-    fun realIndexFailureStillRollsBackARecoveredStageMove() = runBlocking {
+    fun indexRenameFailureRollsBackOnlyTheNewDirectory() = runBlocking {
         sandbox {
-            loseMoveReply { ".stage-" in it }
-            intercept = { command ->
-                if ("mv -T " in command && "index.json" in command) ShellResult(1, "", "denied") else null
+            // Block the index rename only after the stage has actually moved.
+            val swap = "mv -T '$root/.index-"
+            rewriteShell = { command ->
+                command.replaceFirst(swap, "test ! -e '$stage' && mkdir '$index'\n$swap")
             }
             assertRejected(DriverArchiveError.STORAGE_ERROR)
-            assertTrue(root.listFiles()!!.isEmpty())
+            assertTrue(index.isDirectory)
+            assertTrue(index.listFiles()!!.isEmpty())
+            assertEquals(listOf(index), root.listFiles()!!.toList())
             assertClean()
         }
     }
 
     @Test
-    fun lostIndexMoveReplyDoesNotRollBackPublishedFiles() = runBlocking {
+    fun lostIndexMoveReplyDuringSourceBackfillPreservesPublishedFiles() = runBlocking {
         sandbox {
+            val original = assertIs<DriverImportResult.Accepted>(importArchive(source = DriverImportSource())).driver
             loseMoveReply { "index.json" in it }
-            val driver = assertIs<DriverImportResult.Accepted>(importArchive()).driver
+            val driver = assertIs<DriverImportResult.Accepted>(importArchive(time = 2L)).driver
+            assertEquals(original.importedAtEpochMillis, driver.importedAtEpochMillis)
+            assertEquals("source name.zip", driver.source.fileName)
             verifyPublished(driver)
-            assertEquals(driver, assertIs<DriverImportResult.Accepted>(importArchive(time = 2L)).driver)
             assertClean()
         }
     }
@@ -385,6 +423,7 @@ class DriverZipIntegrationTest {
         val stage = File(root, ".stage-abc")
         val commands = mutableListOf<String>()
         var intercept: (String) -> ShellResult? = { null }
+        var rewriteShell: (String) -> String = { it }
         private var loseReply: ((String) -> Boolean)? = null
 
         fun loseMoveReply(matches: (String) -> Boolean) {
@@ -414,6 +453,7 @@ class DriverZipIntegrationTest {
                     .replace("/data/adb/${ModuleInfo.MODULE_ID}", temp.absolutePath)
                     .replace("stat -c '%s' -- ", "wc -c < ")
                     .replace("chown 0:0", ":")
+                    .let(rewriteShell)
                 // Exercise the real descriptor lock on macOS, which lacks the flock CLI and mv -T.
                 val hostCommand = if (System.getProperty("os.name").orEmpty().startsWith("Mac")) {
                     """

@@ -201,59 +201,41 @@ object DriverRepository {
                 throw DriverStoreException(DriverArchiveError.INVALID_META_JSON_ENTRY)
             }
             verifyDriverFiles(stage, staged.fileHashes, execute, isStaged = true)
+            val record = DriverRecord(
+                driverId = driver.driverId,
+                name = driver.name,
+                libraryName = driver.libraryName,
+                abi = driver.abi,
+                importedAtEpochMillis = importedAtEpochMillis,
+                archiveSha256 = staged.archiveSha256,
+                source = normalizedSource,
+            )
             return RepositoryMutationGuard.mutate {
-                val snapshot = readSnapshot(indexPath, execute)
-                val latest = decodeIndex(snapshot)
-                val existing = latest.firstOrNull { it.driverId == driver.driverId }
-                if (existing != null) {
+                // A competing import can turn an insertion into a verified duplicate.
+                repeat(3) {
+                    val snapshot = readSnapshot(indexPath, execute)
+                    val latest = decodeIndex(snapshot)
+                    val existing = latest.firstOrNull { it.driverId == driver.driverId }
+                    if (existing == null) {
+                        if (!commitIndex(snapshot, latest + record, execute, StageMove(stage, final))) return@repeat
+                        ownsStage = false
+                        return@mutate DriverImportResult.Accepted(record.info())
+                    }
+
                     checked("test -d ${quote(final)} && test ! -L ${quote(final)}", execute)
                     verifyDriverFiles(final, staged.fileHashes, execute, isStaged = false)
-                    val updated = if (
-                        existing.source.kind == DriverImportSourceKind.UNKNOWN &&
-                        normalizedSource.kind != DriverImportSourceKind.UNKNOWN
+                    if (existing.source.kind != DriverImportSourceKind.UNKNOWN ||
+                        normalizedSource.kind == DriverImportSourceKind.UNKNOWN
                     ) {
-                        existing.copy(source = normalizedSource)
-                    } else {
-                        existing
+                        return@mutate DriverImportResult.Accepted(existing.info())
                     }
-                    if (updated != existing) {
-                        commitIndex(
-                            snapshot,
-                            latest.map { record ->
-                                if (record.driverId == updated.driverId) updated else record
-                            },
-                            execute,
-                        )
+                    val updated = existing.copy(source = normalizedSource)
+                    val records = latest.map { if (it.driverId == updated.driverId) updated else it }
+                    if (commitIndex(snapshot, records, execute)) {
+                        return@mutate DriverImportResult.Accepted(updated.info())
                     }
-                    return@mutate DriverImportResult.Accepted(updated.info())
                 }
-                val occupied = execute("test -e ${quote(final)} || test -L ${quote(final)}")
-                if (occupied.errno == 0) throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
-                val record = DriverRecord(
-                    driverId = driver.driverId,
-                    name = driver.name,
-                    libraryName = driver.libraryName,
-                    abi = driver.abi,
-                    importedAtEpochMillis = importedAtEpochMillis,
-                    archiveSha256 = staged.archiveSha256.lowercase(),
-                    source = normalizedSource,
-                )
-                commitIndex(snapshot, latest + record, execute) {
-                    val from = quote(stage)
-                    val to = quote(final)
-                    try {
-                        checked("test ! -e $to && test ! -L $to && mv $from $to", execute)
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (_: Exception) {
-                        // A lost shell reply can follow a successful rename. Never adopt an occupied path.
-                        checked("test ! -e $from && test ! -L $from && test -d $to && test ! -L $to", execute)
-                        verifyDriverFiles(final, staged.fileHashes, execute, isStaged = false)
-                    }
-                    ownsStage = false
-                    final
-                }
-                DriverImportResult.Accepted(record.info())
+                throw ConfigConflict(contended = true)
             }
         } catch (error: DriverStoreException) {
             return DriverImportResult.Rejected(error.code)
@@ -266,40 +248,44 @@ object DriverRepository {
         }
     }
 
-    // Once a directory moves, cancellation must not interrupt the index swap or its rollback.
+    private data class StageMove(val from: String, val to: String)
+
+    // A stale snapshot leaves the stage untouched for the next attempt.
     private suspend fun commitIndex(
         snapshot: String,
         records: List<DriverRecord>,
         execute: RootCommand,
-        moveStage: suspend () -> String? = { null },
-    ) {
+        move: StageMove? = null,
+    ): Boolean {
         val prepared = prepareIndex(records, execute)
         try {
             currentCoroutineContext().ensureActive()
-            withContext(NonCancellable) {
-                val moved = moveStage()
+            val pending = quote(prepared)
+            val swap = "mv -T $pending ${quote(indexPath)}"
+            val body = buildString {
+                appendLine(requireIndex(snapshot))
+                if (move == null) {
+                    appendLine(swap)
+                } else {
+                    val from = quote(move.from)
+                    val to = quote(move.to)
+                    // Only this lock holder can undo its rename. Never delete a shared path after unlocking.
+                    appendLine("test ! -e $to && test ! -L $to || exit 1")
+                    appendLine("mv -T $from $to || exit 1")
+                    appendLine("$swap || { test -f $pending && mv -T $to $from; exit 1; }")
+                }
+            }
+            return withContext(NonCancellable) {
                 try {
-                    val swap = "mv -T ${quote(prepared)} ${quote(indexPath)}"
-                    val body = requireIndex(snapshot) + "\n" + swap
-                    if (!publishUnderLock(ModuleInfo.CONFIG_PATH, execute, body)) throw ConfigConflict()
+                    publishUnderLock(ModuleInfo.CONFIG_PATH, execute, body)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (failure: Exception) {
-                    // Only a still-present source proves the swap didn't happen. An unreachable
-                    // shell must never cause us to remove files the new index may already reference.
-                    val pending = quote(prepared)
-                    if (execute("test -f $pending && test ! -L $pending").errno != 0) {
-                        if (readIndex(execute) == records) return@withContext
-                        throw failure
-                    }
-                    if (moved != null) {
-                        try {
-                            checked("rm -rf ${quote(moved)}", execute)
-                        } catch (rollbackFailure: Exception) {
-                            failure.addSuppressed(rollbackFailure)
-                        }
-                    }
-                    throw failure
+                    // A lost shell reply can follow a successful index swap.
+                    if (execute("test ! -e $pending && test ! -L $pending").errno != 0 ||
+                        readIndex(execute) != records
+                    ) throw failure
+                    true
                 }
             }
         } finally {

@@ -603,10 +603,12 @@ private class InMemoryRootShell {
                 ok(results.joinToString("!"))
             }
             command.startsWith("if test -f ") -> ok(if (args.all { it in files }) "present" else "missing")
+            command.startsWith("test -f ") && " && mv " in command ->
+                if (args[0] in files) move(args[1], args[2]) else failed()
             command.startsWith("test -f ") -> if (args.all { it in files }) ok() else failed()
             command.startsWith("test -d ") -> if (args.first() in directories) ok() else failed()
             command.startsWith("test -e ") -> if (args.first() in directories || args.first() in files) ok() else failed()
-            command.startsWith("test ! -e ") && command.contains(" && mv ") -> move(args[2], args[3])
+            command.startsWith("test ! -e ") -> if (args.first() in directories || args.first() in files) failed() else ok()
             command.startsWith("if [ -e ") -> {
                 if (command.contains("rm -rf")) {
                     remove(args.last())
@@ -643,6 +645,10 @@ private class InMemoryRootShell {
                 }
                 line.startsWith("[ ! -s ") -> {
                     if (files[args[0]]?.isNotEmpty() == true) return ShellResult(STALE_SNAPSHOT, "", "created")
+                }
+                line.startsWith("test ! -e ") && (args[0] in files || args[0] in directories) -> {
+                    val code = if (line.endsWith("exit $STALE_SNAPSHOT")) STALE_SNAPSHOT else 1
+                    return ShellResult(code, "", "occupied")
                 }
                 line.startsWith("mv ") || line.startsWith("if [ -e ") || line.startsWith("test -f ") -> {
                     val result = exec(line.substringBefore(" || { ").substringBefore(" || exit "))
