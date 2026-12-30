@@ -21,6 +21,27 @@ import kotlin.test.assertTrue
 
 class DriverZipIntegrationTest {
     @Test
+    fun removalCanVerifyExactBytesThroughALineBasedBridge() = runBlocking {
+        sandbox {
+            val id = "a".repeat(64) + ":arm64-v8a:ab"
+            val config = File(temp, "config.json")
+            File(root, id).mkdir()
+            index.writeText("""[{"driverId":"$id","name":"GPU","libraryName":"lib.so","abi":"arm64-v8a","importedAtEpochMillis":1,"archiveSha256":"a"}]""" + "\r\n")
+            config.writeText("""{"enabled":false,"packageSettings":{"app":{"driverId":"$id","note":"keep","extra":1}}}""" + "\n")
+            val lineBridge: RootCommand = { command ->
+                val result = execute(command)
+                result.copy(stdout = result.stdout.reader().buffered().readLines().joinToString("\n"))
+            }
+            val result = DriverRepository.deleteStoredAndResetBindings(id, lineBridge)
+            assertEquals(DriverDeleteResult.DELETED, result.result)
+            assertEquals(PackageSettings(note = "keep"), ConfigRepository.decode(config.readText()).packageSettings["app"])
+            assertEquals(false, ConfigRepository.decode(config.readText()).enabled)
+            assertEquals(true, config.readText().contains("\"extra\": 1"))
+            assertEquals("[]", index.readText())
+        }
+    }
+
+    @Test
     fun stagesPublishesAndReimportsWithoutReplacingFilesOrProvenance() = runBlocking {
         sandbox {
             val first = assertIs<DriverImportResult.Accepted>(importArchive()).driver
@@ -168,7 +189,7 @@ class DriverZipIntegrationTest {
             intercept = { command ->
                 if ((failure == "copy" && "chown 0:0" in command) ||
                     (failure == "timeout" && "sha256sum" in command) ||
-                    (failure == "index" && command.startsWith("mv ") && "index.json" in command)
+                    (failure == "index" && "mv -T " in command && "index.json" in command)
                 ) {
                     injected = true
                     if (failure == "copy") File(stage, "partial").writeText("no space")
@@ -265,7 +286,7 @@ class DriverZipIntegrationTest {
         sandbox {
             loseMoveReply { ".stage-" in it }
             intercept = { command ->
-                if (command.startsWith("mv ") && "index.json" in command) ShellResult(1, "", "denied") else null
+                if ("mv -T " in command && "index.json" in command) ShellResult(1, "", "denied") else null
             }
             assertRejected(DriverArchiveError.STORAGE_ERROR)
             assertTrue(root.listFiles()!!.isEmpty())
@@ -390,12 +411,19 @@ class DriverZipIntegrationTest {
             intercept(command) ?: run {
                 // Execute the production shell in a private sandbox without changing host file ownership.
                 val mapped = command
-                    .replace("/data/adb/${ModuleInfo.MODULE_ID}/drivers", root.absolutePath)
+                    .replace("/data/adb/${ModuleInfo.MODULE_ID}", temp.absolutePath)
                     .replace("stat -c '%s' -- ", "wc -c < ")
                     .replace("chown 0:0", ":")
-                // macOS mv lacks Toybox's -T option.
-                val hostCommand = if (mapped.startsWith("mv -T ") && System.getProperty("os.name").orEmpty().startsWith("Mac")) {
-                    "test ! -d '${index.path}' && mv " + mapped.removePrefix("mv -T ")
+                // Exercise the real descriptor lock on macOS, which lacks the flock CLI and mv -T.
+                val hostCommand = if (System.getProperty("os.name").orEmpty().startsWith("Mac")) {
+                    """
+                    flock() { python3 -c 'import fcntl, sys; fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX)' "$1"; }
+                    mv() {
+                      if [ "$1" = -T ]; then shift; test ! -d "$2" || return 1; fi
+                      command mv "$@"
+                    }
+                    $mapped
+                    """.trimIndent()
                 } else mapped
                 val process = ProcessBuilder("/bin/sh", "-c", hostCommand).redirectErrorStream(true).start()
                 val output = process.inputStream.bufferedReader().use { it.readText() }

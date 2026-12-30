@@ -67,7 +67,7 @@ data class AppProfileUiState(
 
 data class AppProfileActions(
     val onBack: () -> Unit,
-    val onSaveSettings: (PackageSettings) -> Unit,
+    val onSaveText: suspend (before: PackageSettings, requested: PackageSettings) -> Boolean,
     val onToggleTarget: (enabled: Boolean) -> Unit,
     val onSelectDriver: (String) -> Unit = {},
     val onLaunchApp: () -> Unit = {},
@@ -249,7 +249,9 @@ fun AppProfilePage(
                         value = settings.note,
                         dialogSummary = stringResource(Res.string.note_placeholder),
                         singleLine = false,
-                        onSave = { actions.onSaveSettings(settings.copy(note = it)) },
+                        onSave = { before, value ->
+                            actions.onSaveText(settings.copy(note = before), settings.copy(note = value))
+                        },
                     )
                 }
             }

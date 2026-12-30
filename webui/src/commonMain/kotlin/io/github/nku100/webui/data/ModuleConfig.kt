@@ -75,6 +75,10 @@ internal fun ModuleConfig.withPackageSettings(packageName: String, settings: Pac
     return copy(packageSettings = updated)
 }
 
+internal fun PackageSettings.mergeEdits(before: PackageSettings, requested: PackageSettings) = copy(
+    note = mergeField(before.note, requested.note, note),
+)
+
 /** Package names with at least one non-default per-package setting. */
 fun ModuleConfig.configuredPackages(): Set<String> =
     packageSettings.filterValues { it != PackageSettings() }.keys.toSet()

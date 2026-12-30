@@ -310,7 +310,9 @@ class DriverRepositoryMutationTest {
         val binding = ModuleConfig(packageSettings = mapOf("example.app" to PackageSettings(driverId = imported.driver.driverId)))
         shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(ModuleConfig()).encodeToByteArray()
         shell.pauseOn = { it.startsWith("mv ") && it.endsWith("'${ModuleInfo.CONFIG_PATH}'") }
-        val saving = start { ConfigRepository.saveWith(binding, shell::exec) }
+        val saving = start {
+            RepositoryMutationGuard.mutate { publishReset(shell.text(ModuleInfo.CONFIG_PATH), binding, shell::exec) }
+        }
         assertFalse(saving.finished)
         assertEquals("", Json.decodeFromString<ModuleConfig>(shell.text(ModuleInfo.CONFIG_PATH)).packageSettings["example.app"]?.driverId.orEmpty())
 
@@ -323,6 +325,40 @@ class DriverRepositoryMutationTest {
         assertEquals(imported.driver.driverId,
             Json.decodeFromString<ModuleConfig>(shell.text(ModuleInfo.CONFIG_PATH)).packageSettings.getValue("example.app").driverId)
         assertEquals(listOf(imported.driver.driverId), shell.index().map { it.driverId })
+    }
+
+    @Test
+    fun anotherClientBindingADriverDuringRemovalPreventsTheDelete() {
+        val shell = InMemoryRootShell()
+        val imported = assertIs<DriverImportResult.Accepted>(completed { publish(shell, 'a', 1L) }).driver
+        val binding = ModuleConfig(packageSettings = mapOf("example.app" to PackageSettings(driverId = imported.driverId)))
+        shell.pauseOn = { it.startsWith("printf ") && it.contains("/.index-") }
+        val deletion = start { DriverRepository.deleteStored(imported.driverId, shell::exec) }
+        assertFalse(deletion.finished)
+        shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(binding).encodeToByteArray()
+        shell.resume()
+
+        assertTrue(deletion.value() != DriverDeleteResult.DELETED)
+        assertEquals(binding, ConfigRepository.decode(shell.text(ModuleInfo.CONFIG_PATH)))
+        assertEquals(listOf(imported), completed { DriverRepository.listStored(shell::exec) })
+    }
+
+    @Test
+    fun anotherClientEditingANoteDuringResetCannotLoseIt() {
+        val shell = InMemoryRootShell()
+        val imported = assertIs<DriverImportResult.Accepted>(completed { publish(shell, 'a', 1L) }).driver
+        val binding = PackageSettings(driverId = imported.driverId)
+        fun note(value: String) = ModuleConfig(packageSettings = mapOf("example.app" to binding.copy(note = value)))
+        shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(note("before")).encodeToByteArray()
+        shell.pauseOn = { it.startsWith("printf ") && it.contains("config.json.tmp-") }
+        val deletion = start { DriverRepository.deleteStoredAndResetBindings(imported.driverId, shell::exec) }
+        assertFalse(deletion.finished)
+        shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(note("after")).encodeToByteArray()
+        shell.resume()
+
+        assertTrue(deletion.value().result != DriverDeleteResult.DELETED)
+        assertEquals(note("after"), ConfigRepository.decode(shell.text(ModuleInfo.CONFIG_PATH)))
+        assertEquals(listOf(imported), completed { DriverRepository.listStored(shell::exec) })
     }
 
     @Test
@@ -439,7 +475,11 @@ class DriverRepositoryMutationTest {
         shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(original).encodeToByteArray()
         shell.failOn = { it.startsWith("mv ") && it.endsWith("'${ModuleInfo.CONFIG_PATH}'") }
 
-        val result = start { ConfigRepository.saveWith(ModuleConfig(enabled = true), shell::exec) }.result
+        val result = start {
+            RepositoryMutationGuard.mutate {
+                publishReset(shell.text(ModuleInfo.CONFIG_PATH), ModuleConfig(enabled = true), shell::exec)
+            }
+        }.result
 
         assertTrue(result?.isFailure == true)
         assertEquals(original, Json.decodeFromString<ModuleConfig>(shell.text(ModuleInfo.CONFIG_PATH)))
@@ -537,9 +577,9 @@ private class InMemoryRootShell {
         fun ok(stdout: String = "") = ShellResult(0, stdout, "")
         fun failed() = ShellResult(1, "", "missing or occupied")
         return when {
-            command.startsWith("if [ -f ") -> ok(
-                files[args.first()]?.decodeToString() ?: if (args.first() == indexPath) "[]" else "",
-            )
+            "flock 9" in command -> execLocked(command)
+            command.startsWith("umask 077; : > ") -> { files[args[0]] = byteArrayOf(); ok() }
+            command.startsWith("if [ -f ") && "base64 <" in command -> ok(files[args.first()]?.let { Base64.encode(it) } ?: "missing")
             command.contains(" && cat ") -> files[args.first()]?.decodeToString()?.let(::ok) ?: failed()
             command.startsWith("mkdir -p ") -> {
                 directories += args[0]
@@ -590,6 +630,30 @@ private class InMemoryRootShell {
     private fun remove(path: String) {
         directories.removeAll { it == path || it.startsWith("$path/") }
         files.keys.removeAll { it == path || it.startsWith("$path/") }
+    }
+
+    private suspend fun execLocked(command: String): ShellResult {
+        for (line in command.lineSequence().map { it.trim() }) {
+            val args = quoted.findAll(line).map { it.groupValues[1] }.toList()
+            when {
+                line.startsWith("hash=$(sha256sum ") -> {
+                    if (files[args[0]]?.let { Sha256.digestHex(it) } != args[1]) {
+                        return ShellResult(STALE_SNAPSHOT, "", "changed")
+                    }
+                }
+                line.startsWith("[ ! -s ") -> {
+                    if (files[args[0]]?.isNotEmpty() == true) return ShellResult(STALE_SNAPSHOT, "", "created")
+                }
+                line.startsWith("mv ") || line.startsWith("if [ -e ") || line.startsWith("test -f ") -> {
+                    val result = exec(line.substringBefore(" || { ").substringBefore(" || exit "))
+                    if (result.errno != 0) {
+                        if (" || { " in line) exec(line.substringAfter(" || { ").substringBefore("; exit"))
+                        return result
+                    }
+                }
+            }
+        }
+        return ShellResult(0, "", "")
     }
 
     private fun move(from: String, to: String): ShellResult {

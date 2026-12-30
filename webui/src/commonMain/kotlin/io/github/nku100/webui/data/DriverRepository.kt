@@ -11,6 +11,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.io.encoding.Base64
 import kotlin.random.Random
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -201,7 +202,8 @@ object DriverRepository {
             }
             verifyDriverFiles(stage, staged.fileHashes, execute, isStaged = true)
             return RepositoryMutationGuard.mutate {
-                val latest = readIndex(execute)
+                val snapshot = readSnapshot(indexPath, execute)
+                val latest = decodeIndex(snapshot)
                 val existing = latest.firstOrNull { it.driverId == driver.driverId }
                 if (existing != null) {
                     checked("test -d ${quote(final)} && test ! -L ${quote(final)}", execute)
@@ -216,6 +218,7 @@ object DriverRepository {
                     }
                     if (updated != existing) {
                         commitIndex(
+                            snapshot,
                             latest.map { record ->
                                 if (record.driverId == updated.driverId) updated else record
                             },
@@ -235,7 +238,7 @@ object DriverRepository {
                     archiveSha256 = staged.archiveSha256.lowercase(),
                     source = normalizedSource,
                 )
-                commitIndex(latest + record, execute) {
+                commitIndex(snapshot, latest + record, execute) {
                     val from = quote(stage)
                     val to = quote(final)
                     try {
@@ -265,6 +268,7 @@ object DriverRepository {
 
     // Once a directory moves, cancellation must not interrupt the index swap or its rollback.
     private suspend fun commitIndex(
+        snapshot: String,
         records: List<DriverRecord>,
         execute: RootCommand,
         moveStage: suspend () -> String? = { null },
@@ -275,7 +279,9 @@ object DriverRepository {
             withContext(NonCancellable) {
                 val moved = moveStage()
                 try {
-                    replaceIndex(prepared, execute)
+                    val swap = "mv -T ${quote(prepared)} ${quote(indexPath)}"
+                    val body = requireIndex(snapshot) + "\n" + swap
+                    if (!publishUnderLock(ModuleInfo.CONFIG_PATH, execute, body)) throw ConfigConflict()
                 } catch (error: CancellationException) {
                     throw error
                 } catch (failure: Exception) {
@@ -367,21 +373,51 @@ object DriverRepository {
         throw DriverStoreException(DriverArchiveError.INVALID_META_JSON_ENTRY)
     }
 
-    internal suspend fun readIndex(execute: RootCommand = PlatformBridge::exec): List<DriverRecord> {
-        val path = quote(indexPath)
+    // KernelSU joins stdout lines and drops the last line ending. The digest
+    // must match the on-disk bytes, including a final LF or CRLF.
+    private suspend fun readSnapshot(path: String, execute: RootCommand): String {
+        val file = quote(path)
         val result = checked(
-            "if [ -f $path ]; then test ! -L $path && cat $path; " +
-                "else test ! -e $path && test ! -L $path && printf '[]'; fi",
+            "if [ -f $file ]; then test ! -L $file && base64 < $file; " +
+                "else test ! -e $file && test ! -L $file && printf missing; fi",
             execute,
         )
-        return try { json.decodeFromString(result.stdout) } catch (_: Exception) {
+        if (result.stdout == "missing") return ""
+        if (path == indexPath && result.stdout.isBlank()) throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
+        val bytes = Base64.decode(result.stdout.replace("\n", "").replace("\r", ""))
+        return bytes.decodeToString(throwOnInvalidSequence = true)
+    }
+
+    private fun requireIndex(snapshot: String): String {
+        val file = quote(indexPath)
+        val guard = if (snapshot.isEmpty()) "test ! -e $file || exit $STALE_SNAPSHOT"
+            else requireSnapshot(indexPath, snapshot)
+        return "test ! -L $file || exit 1\n$guard"
+    }
+
+    private fun decodeIndex(raw: String): List<DriverRecord> {
+        if (raw.isEmpty()) return emptyList()
+        return try { json.decodeFromString(raw) } catch (_: Exception) {
             throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
         }
     }
 
-    private suspend fun replaceIndex(prepared: String, execute: RootCommand) {
-        // A directory appearing after readIndex must not turn the rename into a move inside it.
-        checked("mv -T ${quote(prepared)} ${quote(indexPath)}", execute)
+    internal suspend fun readIndex(execute: RootCommand = PlatformBridge::exec): List<DriverRecord> =
+        decodeIndex(readSnapshot(indexPath, execute))
+
+    // Build checks from validated records, then run them inside the config publication lock.
+    internal suspend fun bindingGuard(driverIds: Set<String>, execute: RootCommand): String {
+        if (driverIds.isEmpty()) return ""
+        val snapshot = readSnapshot(indexPath, execute)
+        val records = decodeIndex(snapshot).associateBy { it.driverId }
+        return buildString {
+            appendLine(requireIndex(snapshot))
+            for (id in driverIds) {
+                val record = records[id]?.takeIf { isSafeRecord(it) } ?: throw ConfigConflict()
+                val dir = "$root/$id"
+                appendLine("test -f ${quote("$dir/meta.json")} && test -f ${quote("$dir/${record.libraryName}")} || exit $STALE_SNAPSHOT")
+            }
+        }
     }
 
     internal suspend fun listStored(execute: RootCommand = PlatformBridge::exec): List<DriverInfo> = readIndex(execute).filter { record ->
@@ -411,9 +447,8 @@ object DriverRepository {
             var updatedConfig: ModuleConfig? = null
             var resetPackageNames: List<String> = emptyList()
             try {
-                val configPath = ConfigRepository.configPath
-                val configResult = checked("if [ -f ${quote(configPath)} ]; then cat ${quote(configPath)}; fi", execute)
-                val config = ConfigRepository.decode(configResult.stdout)
+                var configText = readSnapshot(ModuleInfo.CONFIG_PATH, execute)
+                val config = ConfigRepository.decode(configText)
                 val boundPackageNames = config.packageSettings
                     .filterValues { it.driverId == driverId }
                     .keys
@@ -421,7 +456,8 @@ object DriverRepository {
                 if (boundPackageNames.isNotEmpty() && !resetBindings) {
                     return@mutate DriverDeleteOutcome(DriverDeleteResult.BOUND)
                 }
-                val records = readIndex(execute)
+                val indexText = readSnapshot(indexPath, execute)
+                val records = decodeIndex(indexText)
                 if (records.none { it.driverId == driverId }) {
                     return@mutate DriverDeleteOutcome(DriverDeleteResult.NOT_FOUND)
                 }
@@ -431,7 +467,7 @@ object DriverRepository {
                         settings.putOrRemoveDefault(packageName, settings.getValue(packageName).copy(driverId = ""))
                     }
                     val newConfig = config.copy(packageSettings = settings)
-                    ConfigRepository.saveWithinMutation(newConfig, execute)
+                    configText = publishReset(configText, newConfig, execute)
                     updatedConfig = newConfig
                     resetPackageNames = boundPackageNames
                 }
@@ -439,17 +475,18 @@ object DriverRepository {
                 val trash = "$root/.delete-${nonce()}"
                 val preparedIndex = prepareIndex(records.filterNot { it.driverId == driverId }, execute)
                 try {
-                    checked("mv ${quote(directory)} ${quote(trash)}", execute)
-                    try {
-                        replaceIndex(preparedIndex, execute)
-                    } catch (e: Exception) {
-                        execute("mv ${quote(trash)} ${quote(directory)}")
-                        throw e
+                    val body = buildString {
+                        appendLine(requireIndex(indexText))
+                        appendLine(requireSnapshot(ModuleInfo.CONFIG_PATH, configText))
+                        appendLine("mv ${quote(directory)} ${quote(trash)}")
+                        val rollback = "mv ${quote(trash)} ${quote(directory)}"
+                        appendLine("mv -T ${quote(preparedIndex)} ${quote(indexPath)} || { $rollback; exit 1; }")
                     }
+                    if (!publishUnderLock(ModuleInfo.CONFIG_PATH, execute, body)) throw ConfigConflict()
                     checked("rm -rf ${quote(trash)}", execute)
                     DriverDeleteOutcome(DriverDeleteResult.DELETED, updatedConfig, resetPackageNames)
                 } finally {
-                    runCatching { execute("rm -f ${quote(preparedIndex)}") }
+                    discardPreparedIndex(preparedIndex, execute)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -462,20 +499,7 @@ object DriverRepository {
     private suspend fun prepareIndex(records: List<DriverRecord>, execute: RootCommand): String {
         val temp = "$root/.index-${nonce()}"
         try {
-            checked(": > ${quote(temp)}", execute)
-            val bytes = json.encodeToString(records).encodeToByteArray()
-            var offset = 0
-            RootFileTransfer.transfer(
-                read = { buffer ->
-                    if (offset == bytes.size) -1 else {
-                        val count = minOf(buffer.size, bytes.size - offset)
-                        bytes.copyInto(buffer, 0, offset, offset + count)
-                        offset += count
-                        count
-                    }
-                },
-                appendBase64 = { chunk -> checked("printf '%s' ${quote(chunk)} | base64 -d >> ${quote(temp)}", execute) },
-            )
+            stageRootText(temp, json.encodeToString(records), execute)
             return temp
         } catch (e: Exception) {
             discardPreparedIndex(temp, execute)

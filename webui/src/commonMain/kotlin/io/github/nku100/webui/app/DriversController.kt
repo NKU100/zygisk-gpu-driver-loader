@@ -12,6 +12,7 @@ import io.github.nku100.webui.data.DriverRepository
 import io.github.nku100.webui.data.DriverSources
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.platform.PickedDriverZip
+import io.github.nku100.webui.data.mergeField
 import io.github.nku100.webui.platform.awaitNextFrame
 import io.github.nku100.webui.ui.screen.drivers.DriverAppsDraft
 import io.github.nku100.webui.ui.screen.drivers.DriverImportUiState
@@ -72,8 +73,15 @@ class DriversController internal constructor(
 
     fun setPackageDriver(packageName: String, driverId: String) {
         val installed = _state.value.drivers
-        moduleController.updateConfig { config ->
-            config.withPackageDriver(packageName, driverId, installed) ?: config
+        if (driverId.isNotEmpty() && installed.none { it.driverId == driverId }) return
+        val before = moduleController.packageSettings(packageName).driverId
+        launchNow {
+            val saved = moduleController.updateConfigAndWait { config ->
+                val current = config.packageSettings[packageName]?.driverId.orEmpty()
+                val next = mergeField(before, driverId, current)
+                if (next == current) config else config.withPackageDriver(packageName, next, installed) ?: config
+            }
+            if (!saved) refreshDriverList()
         }
     }
 
@@ -228,10 +236,11 @@ class DriversController internal constructor(
         val before = _state.value.repositories
         return try {
             val saved = moduleController.updateConfigAndWait(reportFailure = false) { current ->
-                check(DriverSources.effective(current.driverRepositories) == before)
-                current.copy(driverRepositories = repositories)
+                val latest = DriverSources.effective(current.driverRepositories)
+                current.copy(driverRepositories = mergeField(before, repositories, latest))
             }
             if (!saved) {
+                syncRepositories(DriverSources.effective(moduleController.state.value.config.driverRepositories))
                 _state.update { it.copy(sourceActionError = DriverSourceActionError.SAVE_FAILED) }
                 return false
             }

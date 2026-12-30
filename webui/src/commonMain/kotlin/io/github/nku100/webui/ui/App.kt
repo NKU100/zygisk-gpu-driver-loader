@@ -347,10 +347,12 @@ fun App(viewModel: AppViewModel) {
                                 ),
                                 actions = AppProfileActions(
                                     onBack = { navigator.pop() },
-                                    onSaveSettings = { settings ->
+                                    onSaveText = { before, settings ->
                                         container.moduleController.savePackageSettings(
                                             key.packageName,
+                                            before,
                                             settings,
+                                            inlineConflict = true,
                                         )
                                     },
                                     onToggleTarget = { enabled ->
