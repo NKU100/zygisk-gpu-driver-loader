@@ -69,12 +69,10 @@ class DriversController(
     fun setPackageDriver(packageName: String, driverId: String) {
         val installed = _state.value.drivers
         if (driverId.isNotEmpty() && installed.none { it.driverId == driverId }) return
-        val before = moduleController.packageSettings(packageName).driverId
         launchNow {
             val saved = moduleController.updateConfigAndWait { config ->
                 val current = config.packageSettings[packageName]?.driverId.orEmpty()
-                val next = mergeField(before, driverId, current)
-                if (next == current) config else config.withPackageDriver(packageName, next, installed) ?: config
+                if (driverId == current) config else config.withPackageDriver(packageName, driverId, installed) ?: config
             }
             if (!saved) refreshDriverList()
         }
