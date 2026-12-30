@@ -61,6 +61,10 @@ data class PackageSettings(
     val note: String = "",
 )
 
+internal fun PackageSettings.mergeEdits(before: PackageSettings, requested: PackageSettings) = copy(
+    note = mergeField(before.note, requested.note, note),
+)
+
 /** Package names with at least one non-default per-package setting. */
 fun ModuleConfig.configuredPackages(): Set<String> =
     packageSettings.filterValues { it != PackageSettings() }.keys.toSet()

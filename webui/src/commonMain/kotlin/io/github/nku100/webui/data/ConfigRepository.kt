@@ -1,104 +1,84 @@
 package io.github.nku100.webui.data
 
 import io.github.nku100.webui.ModuleInfo
-import io.github.nku100.webui.platform.ShellResult
+import kotlinx.serialization.descriptors.elementNames
 import kotlinx.serialization.json.Json
-import kotlin.random.Random
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 
-/**
- * Reads module configuration JSON through [files]. When [rootExecutor] is supplied,
- * writes use the same root-side atomic replacement as driver registry mutations so
- * native readers never observe a partially written config.
- */
+/** The caller must ask the user to review the affected fields before trying again. */
+internal class ConfigConflict(val contended: Boolean = false) : IllegalStateException("Configuration changed elsewhere")
+
+internal fun <T> mergeField(before: T, requested: T, current: T): T = when {
+    before == requested -> current
+    current == before || current == requested -> requested
+    else -> throw ConfigConflict()
+}
+
 class ConfigRepository(
-    private val files: FileStore,
+    private val files: ConfigFileStore,
     private val configPath: String = ModuleInfo.CONFIG_PATH,
-    private val rootExecutor: (suspend (String) -> ShellResult)? = null,
 ) {
-    internal fun decode(content: String): ModuleConfig = decodeConfig(content)
+    private suspend fun read(): String? = if (files.exists(configPath)) files.read(configPath) else null
 
-    internal fun encode(config: ModuleConfig): String = encodeConfig(config)
+    suspend fun load(): ModuleConfig = decode(parse(read()))
 
-    suspend fun load(): ModuleConfig {
-        if (!files.exists(configPath)) return ModuleConfig()
-        val content = files.read(configPath)
-        return decode(content)
-    }
-
-    suspend fun save(config: ModuleConfig) {
-        val executor = rootExecutor
-        if (executor != null) {
-            saveWith(config, executor, configPath)
-            return
+    /** Replays a pure edit on a fresh snapshot if another writer wins the race to publish. */
+    suspend fun update(edit: (ModuleConfig) -> ModuleConfig): ModuleConfig {
+        repeat(3) {
+            val snapshot = read()
+            val raw = parse(snapshot)
+            val current = decode(raw)
+            val next = edit(current).withNormalizedTargetPackages()
+            if (current == next) return current
+            val encoded = encode(raw, next)
+            val requiredDrivers = current.requiredDriversFor(next)
+            if (files.replaceIfUnchanged(configPath, snapshot, encoded, requiredDrivers)) return next
         }
-        val content = encode(config)
-        RepositoryMutationGuard.mutate {
-            files.write(configPath, content)
-        }
+        throw ConfigConflict(contended = true)
     }
 
     companion object {
         private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
 
-        /** Default root configuration path used by root-side driver mutations. */
-        var configPath: String = ModuleInfo.CONFIG_PATH
+        private val configKeys = ModuleConfig.serializer().descriptor.elementNames.toSet()
+        private val profileKeys = PackageSettings.serializer().descriptor.elementNames.toSet()
 
-        internal fun decode(content: String): ModuleConfig = decodeConfig(content)
+        private fun parse(content: String?): JsonObject =
+            if (content.isNullOrBlank()) JsonObject(emptyMap()) else json.parseToJsonElement(content).jsonObject
 
-        internal fun encode(config: ModuleConfig): String = encodeConfig(config)
+        private fun decode(raw: JsonObject) =
+            json.decodeFromJsonElement(ModuleConfig.serializer(), raw).withNormalizedTargetPackages()
 
-        internal suspend fun saveWith(config: ModuleConfig, execute: RootCommand, path: String? = null) {
-            RepositoryMutationGuard.mutate {
-                saveWithinMutation(config, execute, path)
+        // A newer client can own fields absent from this build. Keep those, but never
+        // resurrect a known setting that was deliberately reset to its default.
+        private fun encode(raw: JsonObject, config: ModuleConfig): String {
+            val next = json.encodeToJsonElement(ModuleConfig.serializer(), config).jsonObject.toMutableMap()
+            next.putAll(raw.filterKeys { it !in configKeys })
+            val profiles = next["packageSettings"]?.jsonObject.orEmpty().toMutableMap()
+            raw["packageSettings"]?.jsonObject?.forEach { (name, profile) ->
+                val extra = profile.jsonObject.filterKeys { it !in profileKeys }
+                if (extra.isNotEmpty()) profiles[name] = JsonObject(extra + profiles[name]?.jsonObject.orEmpty())
             }
+            if (profiles.isNotEmpty()) next["packageSettings"] = JsonObject(profiles)
+            return json.encodeToString(JsonObject.serializer(), JsonObject(next))
         }
 
-        internal suspend fun saveWithinMutation(config: ModuleConfig, execute: RootCommand, path: String? = null) {
-            val target = path ?: configPath
-            val temporary = "$target.tmp-${Random.nextLong().toULong().toString(16)}-${Random.nextLong().toULong().toString(16)}"
-            suspend fun checked(command: String) {
-                val result = execute(command)
-                if (result.errno != 0) {
-                    throw IllegalStateException(
-                        "Failed to save config: ${result.stderr.ifBlank { "errno=${result.errno}" }}",
-                    )
-                }
-            }
-            try {
-                checked(": > ${quote(temporary)}")
-                val bytes = encodeConfig(config).encodeToByteArray()
-                var offset = 0
-                RootFileTransfer.transfer(
-                    read = { buffer ->
-                        if (offset == bytes.size) {
-                            -1
-                        } else {
-                            val count = minOf(buffer.size, bytes.size - offset)
-                            bytes.copyInto(buffer, 0, offset, offset + count)
-                            offset += count
-                            count
-                        }
-                    },
-                    appendBase64 = { chunk ->
-                        checked("printf '%s' ${quote(chunk)} | base64 -d >> ${quote(temporary)}")
-                    },
-                )
-                checked("mv ${quote(temporary)} ${quote(target)}")
-            } finally {
-                runCatching { execute("rm -f ${quote(temporary)}") }
+        internal fun decode(content: String): ModuleConfig = decode(parse(content))
+
+        internal fun encode(config: ModuleConfig, original: String? = null): String = encode(parse(original), config)
+    }
+}
+
+// Never make a draft responsible for repairing unrelated, already broken profiles.
+internal fun ModuleConfig.requiredDriversFor(next: ModuleConfig): Set<String> {
+    val enabledNow = next.targetPackages.toSet() - targetPackages.toSet()
+    return buildSet {
+        for ((name, profile) in next.packageSettings) {
+            val driver = profile.driverId
+            if (driver.isNotEmpty() && (name in enabledNow || driver != packageSettings[name]?.driverId)) {
+                add(driver)
             }
         }
-
-        private fun decodeConfig(content: String): ModuleConfig =
-            (if (content.isBlank()) {
-                ModuleConfig()
-            } else {
-                json.decodeFromString(ModuleConfig.serializer(), content)
-            }).withNormalizedTargetPackages()
-
-        private fun encodeConfig(config: ModuleConfig): String =
-            json.encodeToString(ModuleConfig.serializer(), config.withNormalizedTargetPackages())
-
-        private fun quote(value: String): String = "'${value.replace("'", "'\\''")}'"
     }
 }
