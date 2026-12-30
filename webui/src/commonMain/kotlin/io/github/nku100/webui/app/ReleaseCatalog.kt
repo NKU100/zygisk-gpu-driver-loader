@@ -64,7 +64,7 @@ internal class ReleaseCatalog(
     private var limit: RateLimit? = null
     private var consecutiveLimits = 0
     private var screen: String? = null
-    private var notified = false
+    private var lastProblem: CatalogProblem? = null
     private val visited = mutableSetOf<String>()
 
     private fun entry(name: String): Entry {
@@ -82,7 +82,7 @@ internal class ReleaseCatalog(
         if (key == null) entries.values.forEach { it.cancel() }
         screen = key
         visited.clear()
-        notified = false
+        lastProblem = null
         dismiss()
     }
 
@@ -103,7 +103,7 @@ internal class ReleaseCatalog(
     fun refresh(repo: String): Job {
         val item = entry(repo)
         if (screen != item.key) return completed()
-        notified = false
+        lastProblem = null
         dismiss()
         return item.loadFirst(force = true)
     }
@@ -125,8 +125,10 @@ internal class ReleaseCatalog(
 
     private fun notify(key: String, failure: CatalogProblem) {
         if (screen != "" && screen != key) return
-        if (!notified || (_notice.value != null && failure.limit != null)) _notice.value = failure
-        notified = true
+        if (lastProblem == null || (_notice.value != null && failure.limit != null)) {
+            _notice.value = failure
+        }
+        lastProblem = failure
     }
 
     private fun cooldown() = limit?.takeIf { it.until > now() }
@@ -140,7 +142,11 @@ internal class ReleaseCatalog(
             val active = cooldown()
             val received = error.response.rateLimit(now(), consecutiveLimits)
             if (received != null) {
-                if (active == null) consecutiveLimits++
+                if (active == null) {
+                    consecutiveLimits++
+                    // Re-arm only a previous rate limit. A concurrent ordinary error shares this batch.
+                    if (lastProblem?.limit != null) lastProblem = null
+                }
                 if (active == null || received.until > active.until) limit = received
             }
             throw error
