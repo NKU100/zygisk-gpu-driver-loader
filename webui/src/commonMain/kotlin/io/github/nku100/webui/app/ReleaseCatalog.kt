@@ -161,6 +161,7 @@ internal class ReleaseCatalog(
         private var history = snapshot.history
         private var metadata = snapshot.metadata
         private var cacheReady = false
+        private var hasUnpublishedPages = false
         private val pages = mutableMapOf<String, List<DriverRelease>>()
         private var first: Job? = null
         private var metadataJob: Job? = null
@@ -203,18 +204,39 @@ internal class ReleaseCatalog(
         }
 
         private suspend fun open(conflict: Boolean = false) {
+            cacheReady = false
             val cached = optional { storage.open(repo) }
             currentCoroutineContext().ensureActive()
-            cacheReady = cached != null
             if (cached == null) return
+            val adopt = cached.history.extends(history) ||
+                ((conflict || !hasUnpublishedPages) && loadReplacement(cached.history))
             if (metadata == null || cached.metadataRevision != snapshot.metadataRevision) metadata = cached.metadata
             snapshot = cached
-            // Accept additional cached pages, but don't roll the reader back on a refresh.
-            if (conflict || cached.history.extends(history)) {
+            cacheReady = true
+            if (adopt) {
                 history = cached.history
+                hasUnpublishedPages = false
                 pages.keys.retainAll(parts.map { it.key }.toSet())
             }
             show()
+        }
+
+        // An empty index can mean corruption. A successful empty response still has a first page.
+        private suspend fun loadReplacement(next: ReleaseHistory): Boolean {
+            if (next.parts.isEmpty()) return false
+            val latest = next.latest
+            val loaded = mutableMapOf<String, List<DriverRelease>>()
+            for ((index, part) in next.parts.withIndex()) {
+                if (part.key in pages) continue
+                // Replace the visible range atomically. Leave unseen history for normal paging.
+                val needed = index == 0 || parts.getOrNull(index)?.key in pages || latest in part.refs
+                if (!needed) continue
+                val page = optional { storage.read(repo, part) } ?: return false
+                currentCoroutineContext().ensureActive()
+                loaded[part.key] = page.releases
+            }
+            pages.putAll(loaded)
+            return true
         }
 
         private fun ReleaseHistory.extends(prefix: ReleaseHistory) =
@@ -373,6 +395,8 @@ internal class ReleaseCatalog(
             val saved = try {
                 if (!cacheReady) null else {
                     val durable = if (history == old.history) merged else old.history.merge(part)
+                    // Back can cancel the reply after the index has already been replaced.
+                    cacheReady = false
                     storage.publish(repo, old, durable, part, page)
                     durable
                 }
@@ -389,6 +413,7 @@ internal class ReleaseCatalog(
             cacheReady = saved != null
             if (saved != null) snapshot = snapshot.copy(history = saved, revision = part.key)
             history = if (saved != null && saved.extends(merged)) saved else merged
+            hasUnpublishedPages = history != snapshot.history
             pages.keys.retainAll(parts.map { it.key }.toSet())
             pages[part.key] = page.releases
             show()

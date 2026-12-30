@@ -33,11 +33,13 @@ class ReleaseCatalogTest {
         val pages = mutableMapOf<String, ReleasePage>()
         var reject = false
         var reads = 0
+        var afterRead: () -> Unit = {}
+        var afterPublish: () -> Unit = {}
         override suspend fun open(repo: String) = snapshot
 
         override suspend fun read(repo: String, part: ReleaseSlice): ReleasePage {
             reads++
-            return pages.getValue(part.key)
+            return pages.getValue(part.key).also { afterRead() }
         }
 
         override suspend fun publish(
@@ -46,6 +48,7 @@ class ReleaseCatalogTest {
             check(!reject)
             snapshot = snapshot.copy(history = history, revision = part.key)
             pages[part.key] = page
+            afterPublish()
         }
 
         override suspend fun publishMetadata(repo: String, old: CacheSnapshot, metadata: RepositoryMetadata): String {
@@ -643,6 +646,125 @@ class ReleaseCatalogTest {
         client.enter(repo).join()
         assertEquals(3, calls)
         assertEquals("v3", storage.snapshot.history.latest?.title)
+    }
+
+    @Test
+    fun reentryReadsThePublishedPageWhenBackCancelsTheRefreshReply() = runTest {
+        val storage = Store()
+        var response = page(1, asset = false)
+        val client = ReleaseCatalog(this, storage, GitHubApi { _, _, _ -> response }) { now }
+        fun state() = client.states.value.getValue(repo)
+        client.enter(repo).join()
+        assertTrue(state().items.isEmpty())
+
+        storage.afterPublish = { client.visible(emptyList()) }
+        response = page(1)
+        val refresh = client.refresh(repo)
+        refresh.join()
+        assertTrue(refresh.isCancelled)
+        response = HttpTextResponse(0, "", "offline")
+        client.enter(repo).join()
+        assertEquals(listOf(1L), state().items.map { it.id })
+        assertNull(state().failure)
+
+        response = page(1, asset = false)
+        client.refresh(repo).join()
+        response = HttpTextResponse(0, "", "offline")
+        client.enter(repo).join()
+        assertTrue(state().items.isEmpty())
+        assertNull(state().latest)
+        assertTrue(state().hasRecords)
+    }
+
+    @Test
+    fun offlineRefreshAdoptsAReplacedFirstPageAndReadsTheNewTailOnDemand() = runTest {
+        val storage = Store()
+        var response = page(1, asset = false)
+        val reader = ReleaseCatalog(this, storage, GitHubApi { _, _, _ -> response }) { now }
+        fun state() = reader.states.value.getValue(repo)
+        reader.enter(repo).join()
+        val writer = ReleaseCatalog(this, storage, GitHubApi { url, _, _ ->
+            if ("&page=2" in url) page(2) else page(1, 2)
+        }) { now }
+        writer.enter(repo).join()
+        writer.refresh(repo).join()
+        writer.more(repo).join()
+
+        response = HttpTextResponse(0, "", "offline")
+        reader.refresh(repo).join()
+        assertNotNull(state().failure)
+        assertEquals(listOf(1L), state().items.map { it.id })
+        assertEquals(1L, state().latest?.id)
+        assertEquals(1, state().nextAt)
+        reader.more(repo).join()
+        assertEquals(listOf(1L, 2L), state().items.map { it.id })
+        assertFalse(state().hasMore)
+    }
+
+    @Test
+    fun incompleteReplacementKeepsTheVisibleListAndCanBeRetriedOffline() = runTest {
+        val storage = Store()
+        var response = page(1)
+        val reader = ReleaseCatalog(this, storage, GitHubApi { _, _, _ -> response }) { now }
+        fun state() = reader.states.value.getValue(repo)
+        reader.enter(repo).join()
+        val writer = ReleaseCatalog(this, storage, GitHubApi { url, _, _ ->
+            if ("&page=2" in url) page(3) else page(2, 2, asset = false)
+        }) { now }
+        writer.enter(repo).join()
+        writer.refresh(repo).join()
+        writer.more(repo).join()
+        val key = storage.snapshot.history.parts.last().key
+        val body = assertNotNull(storage.pages.remove(key))
+        response = HttpTextResponse(0, "", "offline")
+        reader.refresh(repo).join()
+        assertEquals(1L, state().latest?.id)
+        assertEquals(listOf(1L), state().items.map { it.id })
+        storage.pages[key] = body
+        reader.refresh(repo).join()
+        assertEquals(3L, state().latest?.id)
+        assertEquals(listOf(3L), state().items.map { it.id })
+    }
+
+    @Test
+    fun leavingDuringAReplacementReadDoesNotMarkTheOldListAsCurrent() = runTest {
+        val storage = Store()
+        var response = page(1)
+        val reader = ReleaseCatalog(this, storage, GitHubApi { _, _, _ -> response }) { now }
+        reader.enter(repo).join()
+        val writer = ReleaseCatalog(this, storage, GitHubApi { _, _, _ -> page(2) }) { now }
+        writer.enter(repo).join()
+        writer.refresh(repo).join()
+        response = HttpTextResponse(0, "", "offline")
+        storage.afterRead = { reader.visible(emptyList()) }
+        val refresh = reader.refresh(repo)
+        refresh.join()
+        assertTrue(refresh.isCancelled)
+        storage.afterRead = {}
+        reader.enter(repo).join()
+        val state = reader.states.value.getValue(repo)
+        assertEquals(listOf(2L), state.items.map { it.id })
+        assertNull(state.failure)
+    }
+
+    @Test
+    fun onlyAValidatedEmptyResponseCanClearTheVisibleHistoryOffline() = runTest {
+        val storage = Store()
+        var response = page(1)
+        val reader = ReleaseCatalog(this, storage, GitHubApi { _, _, _ -> response }) { now }
+        reader.enter(repo).join()
+        response = HttpTextResponse(0, "", "offline")
+        storage.snapshot = CacheSnapshot(revision = "damaged")
+        reader.refresh(repo).join()
+        assertEquals(listOf(1L), reader.states.value.getValue(repo).items.map { it.id })
+
+        val writer = ReleaseCatalog(this, storage, GitHubApi { _, _, _ -> HttpTextResponse(200, "[]") }) { now }
+        writer.enter(repo).join()
+        reader.refresh(repo).join()
+        val state = reader.states.value.getValue(repo)
+        assertTrue(state.items.isEmpty())
+        assertFalse(state.hasRecords)
+        assertNull(state.latest)
     }
 
     @Test
