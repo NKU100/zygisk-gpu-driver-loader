@@ -3,6 +3,7 @@ package io.github.nku100.webui.ui.screen.drivers
 import io.github.nku100.webui.data.DriverSources
 
 internal const val RELEASE_SUMMARY_MAX_CHARS = 280
+private const val RELEASE_URL_MAX_CHARS = 2048
 private val alertMarker = Regex("\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)]", RegexOption.IGNORE_CASE)
 
 internal data class ReleaseSummaryResult(val text: String, val isTruncated: Boolean)
@@ -207,17 +208,53 @@ internal fun releaseSummaryResult(text: String): ReleaseSummaryResult {
 
 internal fun resolveReleaseNotesLink(link: String, repository: String, tag: String): String? {
     val raw = link.trim()
-    if (raw.isEmpty() || raw.any { it <= ' ' || it == '\\' }) return null
+    if (raw.isEmpty() || raw.length > RELEASE_URL_MAX_CHARS || raw.any { it <= ' ' || it == '\\' }) return null
     val absolute = when {
         Regex("(?i)^https?://").containsMatchIn(raw) -> raw
         Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(raw) -> return null
         raw.startsWith("//") -> "https:$raw"
         raw.startsWith('#') -> return null
         DriverSources.normalize(repository) != repository -> return null
-        raw.startsWith('/') -> "https://github.com/$repository$raw"
-        else -> "https://github.com/$repository/blob/${encodeReleasePathPart(tag)}/$raw"
+        else -> "https://github.com/$repository/${releaseNotesPath(raw, tag) ?: return null}"
     }
     return safeReleaseUrl(absolute)
+}
+
+private fun releaseNotesPath(link: String, tag: String): String? {
+    val path = link.substringBefore('?').substringBefore('#')
+    val suffix = link.substring(path.length)
+    if (path == "/") return suffix
+
+    // From /releases/tag/<tag>, ../../blob/main/... explicitly targets another ref.
+    val fromRelease = path.startsWith("../../")
+    val target = if (fromRelease) path.removePrefix("../../") else path.removePrefix("/")
+    val route = if (fromRelease || path.startsWith('/')) target.substringBefore('/') else null
+    val protectedSegments = when (route) {
+        "blob", "tree", "raw" -> 2 // Keep both the route and its ref.
+        "issues", "pull", "pulls", "releases", "commit", "commits", "compare",
+        "discussions", "actions", "wiki", "tags", "branches" -> 1
+        else -> 0
+    }
+    if (fromRelease && protectedSegments == 0) return null
+
+    val segments = mutableListOf<String>()
+    for (part in target.split('/')) {
+        // Browsers also treat percent-encoded dots as navigation, even in mixed forms.
+        when (part.replace("%2e", ".", ignoreCase = true)) {
+            "", "." -> if (segments.size < protectedSegments) return null
+            ".." -> {
+                if (segments.size <= protectedSegments) return null
+                segments.removeAt(segments.lastIndex)
+            }
+            else -> segments += part
+        }
+    }
+    if (segments.isEmpty() || segments.size < protectedSegments) return null
+    if ((route == "blob" || route == "raw") && segments.size == protectedSegments) return null
+    val normalized = segments.joinToString("/") + suffix
+    if (protectedSegments > 0) return normalized
+    if (tag.isBlank() || tag == "." || tag == "..") return null
+    return "blob/${encodeReleasePathPart(tag)}/$normalized"
 }
 
 internal fun releaseNotesTextFallback(markdown: String): String = markdown
@@ -238,7 +275,7 @@ internal fun markdownReferenceDefinitions(markdown: String): String =
 
 internal fun safeReleaseUrl(url: String): String? {
     val value = url.trim()
-    if (value.length > 2048 || value.any { it <= ' ' || it == '\\' }) return null
+    if (value.length > RELEASE_URL_MAX_CHARS || value.any { it <= ' ' || it == '\\' }) return null
     val match = Regex("(?i)^(https?)://([^/?#]+)(?:[/?#].*)?$").matchEntire(value) ?: return null
     val authority = match.groupValues[2]
     if ('@' in authority || authority.startsWith('.') || authority.endsWith('.')) return null

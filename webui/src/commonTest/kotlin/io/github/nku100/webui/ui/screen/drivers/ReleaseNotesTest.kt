@@ -78,7 +78,63 @@ class ReleaseNotesTest {
         assertEquals(null, resolveReleaseNotesLink("javascript:alert(1)", "owner/repo", "v1"))
         assertEquals(null, resolveReleaseNotesLink("mailto:test@example.org", "owner/repo", "v1"))
         assertEquals(null, resolveReleaseNotesLink("#section", "owner/repo", "v1"))
-        assertEquals("../guide.md", resolveReleaseNotesLink("../guide.md", "owner/repo", "v1")?.substringAfter("/blob/v1/"))
+        assertEquals("https://example.org/a", resolveReleaseNotesLink("//example.org/a", "owner/repo", "v1"))
+        assertEquals(null, resolveReleaseNotesLink("//user@example.org/a", "owner/repo", "v1"))
+    }
+
+    @Test
+    fun fileLinksStayUnderTheEncodedReleaseTag() {
+        val expected = "https://github.com/owner/repo/blob/build%2F1.2/docs/guide.md"
+        for (path in listOf("/docs/guide.md", "./docs/guide.md", "docs/api/../guide.md", "docs/api/%2e%2E/guide.md")) {
+            assertEquals(expected, resolveReleaseNotesLink(path, "owner/repo", "build/1.2"), path)
+        }
+        assertEquals(
+            "https://github.com/owner/repo/blob/v1/a%20b.md?from=../docs#part/../2",
+            resolveReleaseNotesLink("docs/../a%20b.md?from=../docs#part/../2", "owner/repo", "v1"),
+        )
+        assertEquals(
+            "https://github.com/owner/repo/blob/v1/releases/changes.md",
+            resolveReleaseNotesLink("releases/changes.md", "owner/repo", "v1"),
+        )
+    }
+
+    @Test
+    fun parentSegmentsCannotRemoveTheTagOrEscapeTheRepository() {
+        for (path in listOf(
+            "../guide.md", "docs/../../guide.md", "/../guide.md", "../../guide.md", "../../../blob/main/guide.md",
+            "%2E%2e/guide.md", ".%2e/guide.md", "%2E./guide.md", "../guide.md?raw=1#section",
+        )) {
+            assertEquals(null, resolveReleaseNotesLink(path, "owner/repo", "v1"), path)
+        }
+        assertEquals(null, resolveReleaseNotesLink("guide.md", "owner/repo", ".."))
+        assertEquals(null, resolveReleaseNotesLink("guide.md", "owner/..", "v1"))
+    }
+
+    @Test
+    fun explicitRepositoryLinksKeepTheirOwnDestination() {
+        assertEquals(
+            "https://github.com/faux123/turnip-faux123-driver/blob/main/README.md",
+            resolveReleaseNotesLink("../../blob/main/README.md", "faux123/turnip-faux123-driver", "v1.0.0"),
+        )
+        for (path in listOf("tree/main/docs", "blob/v2/README.md#install", "issues/12", "releases/tag/v2")) {
+            val expected = "https://github.com/owner/repo/$path"
+            assertEquals(expected, resolveReleaseNotesLink("/$path", "owner/repo", "v1"))
+            assertEquals(expected, resolveReleaseNotesLink("../../$path", "owner/repo", "v1"))
+        }
+        assertEquals(null, resolveReleaseNotesLink("../../blob/main/../guide.md", "owner/repo", "v1"))
+        assertEquals(null, resolveReleaseNotesLink("/blob/main/%2E%2E/guide.md", "owner/repo", "v1"))
+        assertEquals(null, resolveReleaseNotesLink("/issues/../../other", "owner/repo", "v1"))
+    }
+
+    @Test
+    fun explicitFileLinksRequireBothARefAndAFile() {
+        for (path in listOf("../../blob/main", "/raw/main/docs/..", "/blob//guide.md", "/blob/./guide.md")) {
+            assertEquals(null, resolveReleaseNotesLink(path, "owner/repo", "v1"), path)
+        }
+        assertEquals(
+            "https://github.com/owner/repo/blob/main/guide.md",
+            resolveReleaseNotesLink("../../blob/main/docs/../guide.md", "owner/repo", "v1"),
+        )
     }
 
     @Test
