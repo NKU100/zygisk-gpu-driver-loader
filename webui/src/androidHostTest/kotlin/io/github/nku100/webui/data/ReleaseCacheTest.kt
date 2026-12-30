@@ -31,9 +31,9 @@ class ReleaseCacheTest {
             File(path).writeText(content)
         }
 
-        fun cache() = ReleaseCache(base.path, this) { command ->
+        fun cache(shell: String = "") = ReleaseCache(base.path, this) { command ->
             // Exercise serial interleavings on hosts without the Android flock applet.
-            val process = ProcessBuilder("/bin/sh", "-c", "flock() { : >&9; }\n$command").start()
+            val process = ProcessBuilder("/bin/sh", "-c", "flock() { : >&9; }\n$shell\n$command").start()
             val message = process.errorStream.bufferedReader().readText()
             ShellResult(process.waitFor(), process.inputStream.bufferedReader().readText(), message)
         }
@@ -94,6 +94,32 @@ class ReleaseCacheTest {
         assertFailsWith<CacheConflict> { cache().publishMetadata(repo, first, RepositoryMetadata(2, 5)) }
         assertEquals(next, cache().open(repo))
         assertFails { cache().remove("owner/..") }
+    }
+
+    @Test
+    fun failedIndexRenameRemovesOnlyTheUnpublishedPage() = scenario {
+        val disk = cache()
+        val empty = disk.open(repo)
+        val old = page.slice(cacheToken(), 1, 42)
+        disk.publish(repo, empty, empty.history.merge(old), old, page)
+        val saved = disk.open(repo)
+        val newer = page.slice(cacheToken(), 1, 99)
+        val blocked = cache("""mv() { [ "$2" != versions ] && command mv "$@"; }""")
+        assertFails { blocked.publish(repo, saved, saved.history.merge(newer), newer, page) }
+        assertEquals(saved, disk.open(repo))
+        assertEquals(page, disk.read(repo, old))
+        assertTrue(base.walk().none { it.name == newer.key || it.name.endsWith(".tmp") })
+    }
+
+    @Test
+    fun lostAcknowledgementAfterIndexRenameKeepsThePublishedPage() = scenario {
+        val disk = cache()
+        val empty = disk.open(repo)
+        val part = page.slice(cacheToken(), 1, 42)
+        val uncertain = cache("""mv() { command mv "$@" && [ "$2" != versions ]; }""")
+        assertFails { uncertain.publish(repo, empty, empty.history.merge(part), part, page) }
+        assertEquals(part, disk.open(repo).history.parts.single())
+        assertEquals(page, disk.read(repo, part))
     }
 
     @Test

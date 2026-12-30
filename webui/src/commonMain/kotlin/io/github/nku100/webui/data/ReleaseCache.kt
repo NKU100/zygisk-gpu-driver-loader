@@ -150,6 +150,17 @@ internal class ReleaseCache(
         require(token.matches(key) && obsolete.all { token.matches(it) })
         val dir = directory(repo)
         val stage = "$dir/$key"
+        // Roll back a renamed page only under the lock and while the previous index
+        // is still installed. A lost shell reply alone doesn't mean the rename failed.
+        val publish = if (payload == null) "mv $key.idx.tmp $name" else """
+            mv $key.page.tmp $key
+            if ! mv $key.idx.tmp $name; then
+                if read -r stamp < $name && [ "${'$'}stamp" = ${quote(revision)} ]; then
+                    rm -f $key
+                fi
+                exit 1
+            fi
+        """.trimIndent()
         try {
             if (payload != null) files.write("$stage.page.tmp", payload)
             files.write("$stage.idx.tmp", "$key\n$index")
@@ -157,8 +168,7 @@ internal class ReleaseCache(
                 cd ${quote(dir)} || exit 73
                 read -r stamp < $name || exit 73
                 [ "${'$'}stamp" = ${quote(revision)} ] || exit 73
-                ${if (payload != null) "mv $key.page.tmp $key" else ""}
-                mv $key.idx.tmp $name
+                $publish
                 ${if (obsolete.isEmpty()) "" else "rm -f " + obsolete.joinToString(" ") + " || :"}
             """.trimIndent())
         } catch (error: Throwable) {

@@ -49,6 +49,7 @@ class ReleaseCatalogTest {
         }
 
         override suspend fun publishMetadata(repo: String, old: CacheSnapshot, metadata: RepositoryMetadata): String {
+            check(!reject)
             snapshot = snapshot.copy(metadata = metadata, metadataRevision = "star")
             return "star"
         }
@@ -496,5 +497,167 @@ class ReleaseCatalogTest {
         client.enter(repo).join()
         assertEquals(3, calls)
         assertEquals("v3", storage.snapshot.history.latest?.title)
+    }
+
+    @Test
+    fun offlineRefreshPreservesPagesThatCouldNotBeSaved() = runTest {
+        val storage = Store()
+        var offline = false
+        val client = ReleaseCatalog(this, storage, GitHubApi { url, _, _ ->
+            if (offline) HttpTextResponse(0, "", "offline")
+            else if ("&page=2" in url) page(2) else page(1, 2)
+        }) { now }
+        client.enter(repo).join()
+        storage.reject = true
+        client.more(repo).join()
+        val before = client.states.value.getValue(repo)
+        assertEquals(listOf(1L, 2L), before.items.map { it.id })
+        offline = true
+        client.refresh(repo).join()
+        val after = client.states.value.getValue(repo)
+        assertNotNull(after.failure)
+        assertEquals(before.items, after.items)
+        assertEquals(before.scrollToTop, after.scrollToTop)
+    }
+
+    @Test
+    fun refreshAfterAnAppendWriteFailureRepairsTheDiskInPageOrder() = runTest {
+        val storage = Store()
+        val calls = mutableListOf<Int>()
+        val api = GitHubApi { url, _, _ ->
+            val n = url.substringAfter("&page=", "1").toInt()
+            calls += n
+            page(n, if (n < 3) n + 1 else null)
+        }
+        val client = ReleaseCatalog(this, storage, api) { now }
+        fun state() = client.states.value.getValue(repo)
+        client.enter(repo).join()
+        val original = storage.snapshot
+        storage.reject = true
+        client.more(repo).join()
+        storage.reject = false
+        client.more(repo).join()
+        assertEquals(listOf(1L, 2L, 3L), state().items.map { it.id })
+        assertEquals(original, storage.snapshot)
+
+        client.refresh(repo).join()
+        assertEquals(listOf(1L, 2L, 3L), state().items.map { it.id })
+        assertEquals(1, storage.snapshot.history.parts.size)
+        assertEquals(1, state().nextAt)
+        repeat(2) {
+            client.more(repo).join()
+            assertTrue(storage.snapshot.history.parts.all { it.key in storage.pages })
+        }
+        assertEquals(listOf(1, 2, 3, 1, 2, 3), calls)
+        assertNull(state().nextAt)
+        val other = ReleaseCatalog(this, storage, api) { now }
+        other.enter(repo).join()
+        repeat(2) { other.more(repo).join() }
+        assertEquals(listOf(1L, 2L, 3L), other.states.value.getValue(repo).items.map { it.id })
+        assertEquals(6, calls.size)
+    }
+
+    @Test
+    fun offlineReentryPreservesTheFirstPageAfterAWriteFailure() = runTest {
+        val storage = Store().apply { reject = true }
+        var offline = false
+        val client = ReleaseCatalog(this, storage, GitHubApi { _, _, _ ->
+            if (offline) HttpTextResponse(0, "", "offline") else page(42)
+        }) { now }
+        client.enter(repo).join()
+        assertEquals(42L, client.states.value.getValue(repo).latest?.id)
+        client.leave()
+        offline = true
+        client.enter(repo).join()
+        val state = client.states.value.getValue(repo)
+        assertEquals(42L, state.latest?.id)
+        assertEquals(listOf(42L), state.items.map { it.id })
+        assertNotNull(state.failure)
+    }
+
+    @Test
+    fun refreshCanReuseTheNextPageCachedByTheOtherClient() = runTest {
+        val storage = Store()
+        val calls = mutableListOf<Int>()
+        val api = GitHubApi { url, _, _ ->
+            val n = if ("&page=2" in url) 2 else 1
+            calls += n
+            if (n == 2) page(2) else page(1, 2)
+        }
+        val first = ReleaseCatalog(this, storage, api) { now }
+        val other = ReleaseCatalog(this, storage, api) { now }
+        first.enter(repo).join()
+        other.enter(repo).join()
+        other.more(repo).join()
+        first.refresh(repo).join()
+        first.more(repo).join()
+        assertEquals(listOf(1L, 2L), first.states.value.getValue(repo).items.map { it.id })
+        assertEquals(listOf(1, 2, 1), calls)
+    }
+
+    @Test
+    fun reopeningTheVersionCachePreservesUnwrittenMetadataWithoutExtendingItsLifetime() = runTest {
+        val storage = Store()
+        var requests = 0
+        val client = ReleaseCatalog(this, storage, GitHubApi { url, _, _ ->
+            if ("releases?" in url) page(1) else if (++requests == 1) stars else HttpTextResponse(503, "")
+        }) { now }
+        client.enter(repo).join()
+        storage.reject = true
+        client.visible(listOf(repo)).joinAll()
+        client.enter(repo).join()
+        client.refresh(repo).join()
+        client.visible(listOf(repo)).joinAll()
+        val row = client.states.value.getValue(repo)
+        assertEquals(99, row.stars)
+        assertEquals("Adreno drivers", row.description)
+        assertNull(storage.snapshot.metadata)
+        assertEquals(2, requests)
+    }
+
+    @Test
+    fun freshOlderDiskSnapshotDoesNotReplaceANewerInMemoryResult() = runTest {
+        val storage = Store()
+        var value = 1
+        val client = ReleaseCatalog(this, storage, GitHubApi { _, _, _ -> page(value) }) { now }
+        client.enter(repo).join()
+        val original = storage.snapshot
+        now += 100
+        value = 2
+        storage.reject = true
+        client.refresh(repo).join()
+        assertEquals(original, storage.snapshot)
+        assertEquals(2L, client.states.value.getValue(repo).latest?.id)
+        storage.reject = false
+        client.leave()
+        client.enter(repo).join()
+        assertEquals(listOf(2L), client.states.value.getValue(repo).items.map { it.id })
+        assertEquals(2L, storage.snapshot.history.latest?.id)
+    }
+
+    @Test
+    fun pendingRefreshKeepsUnpersistedPageUntilReplacementIsReady() = runTest {
+        val storage = Store()
+        val request = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<Unit>()
+        var slow = false
+        val client = ReleaseCatalog(this, storage, GitHubApi { url, _, _ ->
+            if (slow) {
+                request.complete(Unit)
+                response.await()
+                HttpTextResponse(503, "")
+            } else if ("&page=2" in url) page(2) else page(1, 2)
+        }) { now }
+        client.enter(repo).join()
+        storage.reject = true
+        client.more(repo).join()
+        slow = true
+        val refresh = client.refresh(repo)
+        request.await()
+        val pending = client.states.value.getValue(repo)
+        response.complete(Unit)
+        refresh.join()
+        assertTrue(pending.refreshing)
+        assertEquals(listOf(1L, 2L), pending.items.map { it.id })
     }
 }

@@ -8,6 +8,7 @@ import io.github.nku100.webui.data.GitHubApi
 import io.github.nku100.webui.data.GitHubFailure
 import io.github.nku100.webui.data.RateLimit
 import io.github.nku100.webui.data.ReleaseCache
+import io.github.nku100.webui.data.ReleaseHistory
 import io.github.nku100.webui.data.ReleaseRef
 import io.github.nku100.webui.data.ReleaseSlice
 import io.github.nku100.webui.data.ReleaseStorage
@@ -149,15 +150,18 @@ internal class ReleaseCatalog(
     private fun fresh(checkedAt: Long, ttl: Long) = checkedAt > 0 && now() - checkedAt in 0 until ttl
 
     private inner class Entry(val repo: String, val key: String) {
+        // A successful response may be visible before it has been persisted.
         private var snapshot = CacheSnapshot()
-        private var opened = false
+        private var history = snapshot.history
+        private var metadata = snapshot.metadata
+        private var cacheReady = false
         private val pages = mutableMapOf<String, List<DriverRelease>>()
         private var first: Job? = null
         private var metadataJob: Job? = null
         private var append: Job? = null
         private var state = ReleaseState()
         private var failedPartKey: String? = null
-        private val parts get() = snapshot.history.parts
+        private val parts get() = history.parts
 
         fun cancel() {
             first?.cancel()
@@ -179,9 +183,9 @@ internal class ReleaseCatalog(
             }.sortedByDescending { it.publishedAt }
             val step = nextStep(next)
             state = next.copy(
-                latest = snapshot.history.latest,
-                stars = snapshot.metadata?.stars,
-                description = snapshot.metadata?.description.orEmpty(),
+                latest = history.latest,
+                stars = metadata?.stars,
+                description = metadata?.description.orEmpty(),
                 items = visible,
                 hasRecords = parts.any { it.refs.isNotEmpty() },
                 hasMore = step != null || next.appendFailure != null,
@@ -192,13 +196,28 @@ internal class ReleaseCatalog(
             _states.value += key to state
         }
 
-        private suspend fun open() {
-            val cached = optional { storage.open(repo) } ?: return
+        private suspend fun open(conflict: Boolean = false) {
+            val cached = optional { storage.open(repo) }
+            currentCoroutineContext().ensureActive()
+            cacheReady = cached != null
+            if (cached == null) return
+            if (metadata == null || cached.metadataRevision != snapshot.metadataRevision) metadata = cached.metadata
             snapshot = cached
-            opened = true
-            pages.keys.retainAll(parts.map { it.key }.toSet())
+            // Accept additional cached pages, but don't roll the reader back on a refresh.
+            if (conflict || cached.history.extends(history)) {
+                history = cached.history
+                pages.keys.retainAll(parts.map { it.key }.toSet())
+            }
             show()
         }
+
+        private fun ReleaseHistory.extends(prefix: ReleaseHistory) =
+            this === prefix || (parts.size >= prefix.parts.size && parts.take(prefix.parts.size) == prefix.parts)
+
+        // After a write failure keep paging in memory. Once reopened, revalidate missing
+        // pages at their normal scroll boundaries, without refreshing their on-disk TTL.
+        private fun isCurrent(part: ReleaseSlice) = fresh(part.checkedAt, HOUR) &&
+            (!cacheReady || snapshot.history.parts.getOrNull(part.page - 1)?.key == part.key)
 
         private suspend fun read(part: ReleaseSlice): Boolean {
             if (pages.containsKey(part.key)) return true
@@ -230,17 +249,17 @@ internal class ReleaseCatalog(
                 older?.join()
                 show(state.copy(loading = !force, refreshing = force, failure = null, appendFailure = null))
                 try {
-                    if (!opened || force) open()
+                    if (!cacheReady || force) open()
                     val cached = parts.firstOrNull()
                     val valid = cached != null && (screen != key || read(cached))
                     if (screen == key && valid) {
                         // The newest downloadable release may be beyond a fully filtered first page.
-                        val latest = snapshot.history.latest
+                        val latest = history.latest
                         if (latest != null && state.items.firstOrNull()?.id != latest.id) {
                             parts.firstOrNull { latest in it.refs }?.let { read(it) }
                         }
                     }
-                    if (force || !valid || !fresh(cached.checkedAt, HOUR)) {
+                    if (force || !valid || !isCurrent(cached)) {
                         fetch(1)
                         if (force) show(state.copy(scrollToTop = state.scrollToTop + 1))
                     }
@@ -261,7 +280,7 @@ internal class ReleaseCatalog(
             metadataJob?.takeIf { it.isActive }?.let { return it }
             return scope.launch {
                 first?.join()
-                val cached = snapshot.metadata
+                val cached = metadata
                 if (cached?.description != null && fresh(cached.checkedAt, 24 * HOUR)) return@launch
                 val result = optional { request { api.metadata(repo) } }
                 currentCoroutineContext().ensureActive()
@@ -272,8 +291,8 @@ internal class ReleaseCatalog(
                 val data = result.copy(checkedAt = now())
                 val revision = optional { storage.publishMetadata(repo, snapshot, data) }
                 currentCoroutineContext().ensureActive()
-                snapshot = if (revision != null) snapshot.copy(metadata = data, metadataRevision = revision)
-                    else snapshot.copy(metadata = result)
+                if (revision != null) snapshot = snapshot.copy(metadata = data, metadataRevision = revision)
+                metadata = if (revision != null) data else result
                 show()
             }.also { metadataJob = it }
         }
@@ -295,9 +314,9 @@ internal class ReleaseCatalog(
                     val missing = count > 0 && part.key !in pages
                     // A failed revalidation must not block other readable pages while offline.
                     if (missing && view.appendFailure != null && part.key == failedPartKey) return null
-                    val verify = part.pending || !fresh(part.checkedAt, HOUR)
+                    val verify = part.pending || !isCurrent(part)
                     if (missing || (!offline && verify)) {
-                        val number = if (part.pending) snapshot.history.nextPage else part.page
+                        val number = if (part.pending) history.nextPage else part.page
                         return step(part, if (offline || !verify) null else number)
                     }
                 }
@@ -305,7 +324,7 @@ internal class ReleaseCatalog(
                 filtered = if (count == 0) filtered + 1 else 0
             }
             if (offline) return null
-            return snapshot.history.nextPage?.let { step(null, it) }
+            return history.nextPage?.let { step(null, it) }
         }
 
         fun loadNext(manual: Boolean): Job {
@@ -342,26 +361,28 @@ internal class ReleaseCatalog(
             currentCoroutineContext().ensureActive()
             val part = page.slice(cacheToken(), number, now())
             val old = snapshot
-            val merged = old.history.merge(part)
+            val merged = history.merge(part)
+            // A successful refresh can retain unpersisted rows for the reader. Build
+            // the published index from the last committed pages only.
             val saved = try {
-                if (!opened) false else {
-                    storage.publish(repo, old, merged, part, page)
-                    true
+                if (!cacheReady) null else {
+                    val durable = if (history == old.history) merged else old.history.merge(part)
+                    storage.publish(repo, old, durable, part, page)
+                    durable
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: CacheConflict) {
-                open()
+                open(conflict = true)
                 if (screen == key) parts.firstOrNull()?.let { read(it) }
                 return
             } catch (_: Exception) {
-                false
+                null
             }
             currentCoroutineContext().ensureActive()
-            // A failed write leaves the disk revision and TTL untouched. The current
-            // reader can still advance past the page it just fetched without looping.
-            if (!saved) opened = false
-            snapshot = snapshot.copy(history = merged, revision = if (saved) part.key else old.revision)
+            cacheReady = saved != null
+            if (saved != null) snapshot = snapshot.copy(history = saved, revision = part.key)
+            history = if (saved != null && saved.extends(merged)) saved else merged
             pages.keys.retainAll(parts.map { it.key }.toSet())
             pages[part.key] = page.releases
             show()
