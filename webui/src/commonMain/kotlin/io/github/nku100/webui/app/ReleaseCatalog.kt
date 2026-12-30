@@ -44,6 +44,7 @@ internal data class ReleaseState(
 )
 
 private const val HOUR = 3_600_000L
+private const val FILTERED_PAGE_LIMIT = 2
 private class CoolingDown : Exception()
 
 /** Confined to the view-model scope. All screens share the same in-flight work and rate limit. */
@@ -155,7 +156,7 @@ internal class ReleaseCatalog(
         private var metadataJob: Job? = null
         private var append: Job? = null
         private var state = ReleaseState()
-        private var paused = false
+        private var failedPartKey: String? = null
         private val parts get() = snapshot.history.parts
 
         fun cancel() {
@@ -184,7 +185,9 @@ internal class ReleaseCatalog(
                 items = visible,
                 hasRecords = parts.any { it.refs.isNotEmpty() },
                 hasMore = step != null || next.appendFailure != null,
-                nextAt = step?.before?.takeUnless { paused || next.appending || next.loading || next.refreshing },
+                nextAt = step?.before?.takeUnless {
+                    step.requiresSwipe || next.appending || next.loading || next.refreshing
+                },
             )
             _states.value += key to state
         }
@@ -225,7 +228,6 @@ internal class ReleaseCatalog(
             return scope.launch {
                 running?.join()
                 older?.join()
-                paused = false
                 show(state.copy(loading = !force, refreshing = force, failure = null, appendFailure = null))
                 try {
                     if (!opened || force) open()
@@ -281,28 +283,38 @@ internal class ReleaseCatalog(
         private fun nextStep(view: ReleaseState): Step? {
             val offline = view.failure != null || view.appendFailure != null
             var before = 0
+            var filtered = 0
+            // Count consecutive API pages after filtering and deduplication, even on re-entry.
+            // Cached content remains readable without spending another GitHub request.
+            fun step(part: ReleaseSlice?, page: Int?) =
+                Step(before, part, page, requiresSwipe = page != null && filtered >= FILTERED_PAGE_LIMIT)
+
             for ((index, part) in parts.withIndex()) {
+                val count = part.refs.count { it.title != null }
                 if (index > 0) {
-                    val missing = part.key !in pages
+                    val missing = count > 0 && part.key !in pages
+                    // A failed revalidation must not block other readable pages while offline.
+                    if (missing && view.appendFailure != null && part.key == failedPartKey) return null
                     val verify = part.pending || !fresh(part.checkedAt, HOUR)
                     if (missing || (!offline && verify)) {
                         val number = if (part.pending) snapshot.history.nextPage else part.page
-                        return Step(before, part, if (offline || !verify) null else number)
+                        return step(part, if (offline || !verify) null else number)
                     }
                 }
-                before += part.refs.count { it.title != null }
+                before += count
+                filtered = if (count == 0) filtered + 1 else 0
             }
             if (offline) return null
-            return snapshot.history.nextPage?.let { Step(before, null, it) }
+            return snapshot.history.nextPage?.let { step(null, it) }
         }
 
         fun loadNext(manual: Boolean): Job {
             append?.takeIf { it.isActive }?.let { return it }
-            if (first?.isActive == true || (paused && !manual)) return completed()
+            if (first?.isActive == true) return completed()
             val initial = if (manual) state.copy(appendFailure = null, failure = null) else state
             val step = nextStep(initial) ?: return completed()
+            if (step.requiresSwipe && !manual) return completed()
             return scope.launch {
-                val previous = state.items.size
                 show(initial.copy(appending = true))
                 try {
                     val hit = step.part?.let { read(it) } ?: false
@@ -311,13 +323,12 @@ internal class ReleaseCatalog(
                         if (initial.failure != null || initial.appendFailure != null) error("No cached page")
                         fetch(number)
                     }
-                    paused = state.items.isEmpty() && previous == 0 && parts.size > 1
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
                     currentCoroutineContext().ensureActive()
                     val problem = CatalogProblem(cooldown())
-                    paused = step.part != null && step.part.key !in pages
+                    failedPartKey = step.part?.key
                     show(state.copy(appendFailure = problem))
                     if (problem.limit != null && screen == key) notify(key, problem)
                 } finally {
@@ -357,7 +368,12 @@ internal class ReleaseCatalog(
         }
     }
 
-    private data class Step(val before: Int, val part: ReleaseSlice?, val page: Int?)
+    private data class Step(
+        val before: Int,
+        val part: ReleaseSlice?,
+        val page: Int?,
+        val requiresSwipe: Boolean,
+    )
 }
 
 private suspend fun <T> optional(block: suspend () -> T): T? = try {

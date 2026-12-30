@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -146,7 +145,7 @@ internal fun DriverReleasesPage(
             .first { shouldLoadNext(view.nextAt, it) }
         more(false)
     }
-    val canSeek = !hasItems && view.hasMore && view.nextAt == null &&
+    val canSeek = view.hasMore && view.nextAt == null &&
         !view.appending && !view.loading && !view.refreshing && view.appendFailure == null
 
     Scaffold(
@@ -201,7 +200,7 @@ internal fun DriverReleasesPage(
             LazyColumn(
                 state = list,
                 modifier = Modifier.fillMaxSize()
-                    .then(if (canSeek) Modifier.seekOlder { more(true) } else Modifier)
+                    .then(if (canSeek) Modifier.seekOlder(list) { more(true) } else Modifier)
                     .scrollEndHaptic()
                     .overScrollVertical()
                     .nestedScroll(scrollBehavior.nestedScrollConnection)
@@ -225,10 +224,18 @@ internal fun DriverReleasesPage(
                         onDownload = actions.onDownloadAsset,
                     )
                 }
-                if (hasItems && view.appending) {
-                    item(key = "progress") {
-                        Box(Modifier.fillMaxWidth().height(60.dp), contentAlignment = Alignment.Center) {
-                            InfiniteProgressIndicator(Modifier.size(24.dp))
+                if (hasItems && (view.appending || canSeek)) {
+                    item(key = "history") {
+                        Box(Modifier.fillMaxWidth().heightIn(min = 60.dp), contentAlignment = Alignment.Center) {
+                            if (view.appending) {
+                                InfiniteProgressIndicator(Modifier.size(24.dp))
+                            } else {
+                                Text(
+                                    text = stringResource(Res.string.repo_history_next),
+                                    color = colorScheme.onSurfaceVariantSummary,
+                                    fontSize = 13.sp,
+                                )
+                            }
                         }
                     }
                 }
@@ -289,10 +296,11 @@ private fun RestoreReleasePosition(list: LazyListState, items: List<DriverReleas
     }
 }
 
-private fun Modifier.seekOlder(onSeek: () -> Unit): Modifier = pointerInput(Unit) {
+private fun Modifier.seekOlder(list: LazyListState, onSeek: () -> Unit): Modifier = pointerInput(list) {
     val threshold = 48.dp.toPx()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        if (list.canScrollForward) return@awaitEachGesture
         do {
             val event = awaitPointerEvent()
             val point = event.changes.firstOrNull { it.id == down.id } ?: break

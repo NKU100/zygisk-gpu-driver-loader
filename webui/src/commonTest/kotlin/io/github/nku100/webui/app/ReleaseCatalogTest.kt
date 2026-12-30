@@ -8,6 +8,7 @@ import io.github.nku100.webui.data.ReleaseSlice
 import io.github.nku100.webui.data.ReleaseStorage
 import io.github.nku100.webui.data.RepositoryMetadata
 import io.github.nku100.webui.platform.HttpTextResponse
+import io.github.nku100.webui.ui.screen.drivers.shouldLoadNext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.joinAll
@@ -235,6 +236,85 @@ class ReleaseCatalogTest {
     }
 
     @Test
+    fun filteredHistoryStopsEvenWhenTheOnlyCardStaysVisible() = runTest {
+        val calls = mutableListOf<Int>()
+        val client = ReleaseCatalog(this, Store(), GitHubApi { url, _, _ ->
+            val n = url.substringAfter("&page=", "1").toInt()
+            calls += n
+            val from = 1 + (n - 1) * 50
+            val body = (from..from + 49).joinToString(",", "[", "]") {
+                page(it, asset = it == 1).text.drop(1).dropLast(1)
+            }
+            page(from, if (n == 10) null else n + 1).copy(text = body)
+        }) { now }
+        fun state() = client.states.value.getValue(repo)
+        client.enter(repo).join()
+        repeat(10) {
+            if (shouldLoadNext(state().nextAt, 0)) client.more(repo).join()
+        }
+        assertEquals(listOf(1, 2, 3), calls)
+        assertEquals(listOf(1L), state().items.map { it.id })
+        assertTrue(state().hasMore)
+        assertNull(state().nextAt)
+        client.more(repo).join()
+        assertEquals(3, calls.size)
+        client.more(repo, manual = true).join()
+        client.more(repo).join()
+        assertEquals(listOf(1, 2, 3, 4), calls)
+        assertTrue(state().hasMore)
+        assertNull(state().nextAt)
+    }
+
+    @Test
+    fun findingADownloadResumesPrefetchAndTheLastPageNeedsNoSwipe() = runTest {
+        val calls = mutableListOf<Int>()
+        val client = ReleaseCatalog(this, Store(), GitHubApi { url, _, _ ->
+            val n = url.substringAfter("&page=", "1").toInt()
+            calls += n
+            page(n, if (n < 7) n + 1 else null, asset = n in listOf(1, 4, 6))
+        }) { now }
+        fun state() = client.states.value.getValue(repo)
+        client.enter(repo).join()
+        repeat(3) { client.more(repo).join() }
+        assertEquals(listOf(1, 2, 3), calls)
+        client.more(repo, manual = true).join()
+        assertEquals(2, state().nextAt)
+        repeat(4) { client.more(repo).join() }
+        assertEquals((1..7).toList(), calls)
+        assertEquals(listOf(1L, 4L, 6L), state().items.map { it.id })
+        assertFalse(state().hasMore)
+        assertNull(state().nextAt)
+    }
+
+    @Test
+    fun reopeningACachedGapDoesNotSpendMoreRequestsOrHideCachedDownloads() = runTest {
+        val storage = Store()
+        val calls = mutableListOf<Int>()
+        val api = GitHubApi { url, _, _ ->
+            val n = url.substringAfter("&page=", "1").toInt()
+            calls += n
+            page(n, n + 1, asset = n == 1 || n == 4)
+        }
+        val first = ReleaseCatalog(this, storage, api) { now }
+        first.enter(repo).join()
+        repeat(2) { first.more(repo).join() }
+        first.leave()
+        val second = ReleaseCatalog(this, storage, api) { now }
+        second.enter(repo).join()
+        repeat(4) { second.more(repo).join() }
+        assertEquals(listOf(1, 2, 3), calls)
+        second.more(repo, manual = true).join()
+        second.leave()
+        val third = ReleaseCatalog(this, storage, api) { now }
+        third.enter(repo).join()
+        repeat(4) {
+            if (third.states.value.getValue(repo).items.size == 1) third.more(repo).join()
+        }
+        assertEquals(listOf(1L, 4L), third.states.value.getValue(repo).items.map { it.id })
+        assertEquals(listOf(1, 2, 3, 4), calls)
+    }
+
+    @Test
     fun lateResponseCannotResurrectRemovedRepositoryOrReportAnErrorAfterLeaving() = runTest {
         val storage = Store()
         val start = CompletableDeferred<Unit>()
@@ -304,6 +384,60 @@ class ReleaseCatalogTest {
         assertEquals(1, calls)
         assertEquals(saved, storage.snapshot)
         assertEquals(listOf(1L, 2L, 3L), offline.states.value.getValue(repo).items.map { it.id })
+    }
+
+    @Test
+    fun failedRevalidationStillAllowsReadingTheRestOfTheCacheWithoutNetwork() = runTest {
+        val storage = Store()
+        var offline = false
+        val calls = mutableListOf<Int>()
+        val api = GitHubApi { url, _, _ ->
+            val n = url.substringAfter("&page=", "1").toInt()
+            calls += n
+            if (offline && n > 1) HttpTextResponse(503, "") else page(n, if (n < 3) n + 1 else null)
+        }
+        val warm = ReleaseCatalog(this, storage, api) { now }
+        warm.enter(repo).join()
+        repeat(2) { warm.more(repo).join() }
+        now += 4_000_000L
+        offline = true
+        val reader = ReleaseCatalog(this, storage, api) { now }
+        reader.enter(repo).join()
+        reader.more(repo).join()
+        val failed = reader.states.value.getValue(repo)
+        assertNotNull(failed.appendFailure)
+        assertEquals(2, failed.nextAt)
+        reader.more(repo).join()
+        assertEquals(listOf(1L, 2L, 3L), reader.states.value.getValue(repo).items.map { it.id })
+        assertEquals(listOf(1, 2, 3, 1, 2), calls)
+    }
+
+    @Test
+    fun anUnreadableCacheEntryDoesNotLoopWhenItsNetworkRequestAlsoFails() = runTest {
+        val storage = Store()
+        var offline = false
+        val api = GitHubApi { url, _, _ ->
+            if (offline) HttpTextResponse(503, "")
+            else if ("&page=2" in url) page(2) else page(1, 2)
+        }
+        val warm = ReleaseCatalog(this, storage, api) { now }
+        warm.enter(repo).join()
+        warm.more(repo).join()
+        storage.pages.remove(storage.snapshot.history.parts.last().key)
+        offline = true
+        val reader = ReleaseCatalog(this, storage, api) { now }
+        reader.enter(repo).join()
+        reader.more(repo).join()
+        val failed = reader.states.value.getValue(repo)
+        assertNotNull(failed.appendFailure)
+        assertNull(failed.nextAt)
+        val reads = storage.reads
+        reader.more(repo).join()
+        assertEquals(reads, storage.reads)
+        offline = false
+        reader.more(repo, manual = true).join()
+        assertEquals(listOf(1L, 2L), reader.states.value.getValue(repo).items.map { it.id })
+        assertNull(reader.states.value.getValue(repo).appendFailure)
     }
 
     @Test
