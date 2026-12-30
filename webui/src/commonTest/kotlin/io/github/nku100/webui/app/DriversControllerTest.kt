@@ -12,7 +12,9 @@ import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.platform.RootEnvironment
 import io.github.nku100.webui.ui.screen.drivers.DriverListStatus
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import kotlin.test.Test
@@ -24,6 +26,7 @@ class DriversControllerTest {
     private class FakeFileStore(
         val files: MutableMap<String, String> = mutableMapOf(),
         var failWrites: Boolean = false,
+        val writeGate: CompletableDeferred<Unit>? = null,
     ) : TestConfigFileStore() {
         override suspend fun exists(path: String): Boolean = path in files
 
@@ -31,6 +34,7 @@ class DriversControllerTest {
             files[path] ?: error("Missing file: $path")
 
         override suspend fun write(path: String, content: String) {
+            writeGate?.await()
             if (failWrites) error("write failed")
             files[path] = content
         }
@@ -74,7 +78,7 @@ class DriversControllerTest {
     }
 
     @Test
-    fun staleSelectionCannotOverwriteAnotherClientsDriver() = runTest {
+    fun immediateDriverSelectionPreservesTheLatestNote() = runTest {
         val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
         val disk = ConfigRepository(files)
         val moduleController = createModuleController(files, disk, this)
@@ -87,8 +91,43 @@ class DriversControllerTest {
         disk.update { it.copy(packageSettings = mapOf("com.example.app" to latest)) }
         controller.setPackageDriver("com.example.app", installed.driverId)
         yield()
-        assertEquals(latest, disk.load().packageSettings["com.example.app"])
-        assertEquals(latest, moduleController.packageSettings("com.example.app"))
+        val expected = latest.copy(driverId = installed.driverId)
+        assertEquals(expected, disk.load().packageSettings["com.example.app"])
+        assertEquals(expected, moduleController.packageSettings("com.example.app"))
+    }
+
+    @Test
+    fun queuedDriverChangesKeepTheLastSelection() = runTest {
+        checkQueuedSelection("driver-b")
+    }
+
+    @Test
+    fun queuedDriverChangesCanReturnToTheSystemDriver() = runTest {
+        checkQueuedSelection("")
+    }
+
+    private suspend fun checkQueuedSelection(last: String) {
+        val gate = CompletableDeferred<Unit>()
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp), writeGate = gate)
+        val disk = ConfigRepository(files)
+        val name = "com.example.app"
+        val module = coroutineScope {
+            val client = createModuleController(files, disk, this)
+            client.load()
+            val drivers = DriversController(client, this, listInstalled = {
+                listOf(installed, installed.copy(driverId = "driver-b"))
+            })
+            drivers.load()
+            client.setNavigationBadgeEnabled(false)
+            drivers.setPackageDriver(name, installed.driverId)
+            drivers.setPackageDriver(name, last)
+            gate.complete(Unit)
+            client
+        }
+        val saved = disk.load()
+        assertFalse(saved.enableNavigationBadge)
+        assertEquals(last, saved.packageSettings[name]?.driverId.orEmpty())
+        assertEquals(saved, module.state.value.config)
     }
 
     @Test
