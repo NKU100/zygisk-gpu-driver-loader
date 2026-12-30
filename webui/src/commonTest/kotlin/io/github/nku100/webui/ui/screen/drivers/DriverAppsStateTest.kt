@@ -2,6 +2,7 @@ package io.github.nku100.webui.ui.screen.drivers
 
 import io.github.nku100.webui.app.AppSortConfig
 import io.github.nku100.webui.app.AppSortType
+import io.github.nku100.webui.data.ConfigConflict
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.platform.PackageInfo
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -35,11 +37,11 @@ class DriverAppsStateTest {
 
     @Test
     fun savingFreezesEditsAndFailureAllowsRetryOfTheSameDraft() = runTest {
-        val result = CompletableDeferred<Boolean>()
+        val result = CompletableDeferred<DriverAppsSaveResult>()
         val writes = mutableListOf<DriverAppsDraft>()
         val editor = DriverAppsEditor(DriverAppsDraft.create(currentDriver, packages, config()), this) {
             writes += it
-            if (writes.size == 1) result.await() else true
+            if (writes.size == 1) result.await() else DriverAppsSaveResult.Saved
         }
         editor.save()
         assertTrue(writes.isEmpty())
@@ -56,12 +58,12 @@ class DriverAppsStateTest {
         assertTrue(editor.onlyModified)
         assertTrue(editor.saving)
 
-        result.complete(false)
+        result.complete(DriverAppsSaveResult.Failed)
         yield()
         assertFalse(editor.saving)
-        assertEquals(DriverAppsSaveStatus.Failed, editor.saveStatus)
-        editor.acknowledgeFailure()
-        assertEquals(DriverAppsSaveStatus.Idle, editor.saveStatus)
+        assertEquals(DriverAppsSaveResult.Failed, editor.saveResult)
+        editor.dismissFailure()
+        assertNull(editor.saveResult)
         assertEquals(snapshot, editor.draft)
         editor.toggle("com.example.off")
         assertEquals(2, editor.draft.modifiedCount)
@@ -69,10 +71,64 @@ class DriverAppsStateTest {
         editor.save()
         yield()
         assertEquals(listOf(snapshot, snapshot), writes)
-        assertEquals(DriverAppsSaveStatus.Saved, editor.saveStatus)
+        assertEquals(DriverAppsSaveResult.Saved, editor.saveResult)
         editor.save()
         yield()
         assertEquals(2, writes.size)
+    }
+
+    @Test
+    fun reviewingDoesNotSaveAndOnlyKeepsOutstandingChangesForThisDriver() = runTest {
+        val latest = ModuleConfig(
+            targetPackages = listOf("com.example.partial", "com.example.on"),
+            packageSettings = mapOf(
+                "com.example.off" to PackageSettings(driverId = otherDriver, note = "external"),
+                "com.example.on" to PackageSettings(driverId = otherDriver),
+            ),
+        )
+        var writes = 0
+        val editor = DriverAppsEditor(DriverAppsDraft.create(currentDriver, packages, config()), this) {
+            writes++
+            if (writes == 1) DriverAppsSaveResult.Conflict(latest) else DriverAppsSaveResult.Saved
+        }
+        editor.toggle("com.example.off")
+        editor.toggle("com.example.on")
+        editor.toggle("com.example.partial")
+        val original = editor.draft
+        editor.save()
+        yield()
+
+        assertEquals(original, editor.draft)
+        assertEquals(DriverAppsSaveResult.Conflict(latest), editor.saveResult)
+        editor.reviewChanges()
+        assertEquals(1, writes)
+        assertNull(editor.saveResult)
+        assertEquals(1, editor.draft.modifiedCount)
+        assertTrue(editor.draft.isModified("com.example.off"))
+        assertEquals(otherDriver, editor.draft.baseline("com.example.off")?.driverId)
+        // Neither a new third-party binding nor the system driver should be removed by an old OFF.
+        val result = editor.draft.applyTo(latest)
+        assertEquals(otherDriver, result.packageSettings["com.example.on"]?.driverId)
+        assertTrue("com.example.on" in result.targetPackages)
+        assertTrue("com.example.partial" in result.targetPackages)
+        assertEquals("external", result.packageSettings["com.example.off"]?.note)
+        editor.save()
+        yield()
+        assertEquals(2, writes)
+        assertEquals(DriverAppsSaveResult.Saved, editor.saveResult)
+    }
+
+    @Test
+    fun dismissingAConflictKeepsTheOldBaselineAndDoesNotPermitAnImplicitOverwrite() = runTest {
+        val original = DriverAppsDraft.create(currentDriver, packages, config()).toggle("com.example.off")
+        val latest = config().copy(targetPackages = listOf("com.example.off"))
+        val editor = DriverAppsEditor(original, this) { DriverAppsSaveResult.Conflict(latest) }
+        editor.save()
+        yield()
+        editor.dismissFailure()
+        assertEquals(original, editor.draft)
+        assertNull(editor.saveResult)
+        assertFailsWith<ConfigConflict> { editor.draft.applyTo(latest) }
     }
 
     @Test

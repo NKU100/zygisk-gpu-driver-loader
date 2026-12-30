@@ -105,7 +105,7 @@ class ModuleController(
         }
     }
 
-    private suspend fun loadConfig(): String? = configMutex.withLock {
+    internal suspend fun loadConfig(): String? = configMutex.withLock {
         val result = loadPart { configRepository.load() }
         result.value?.let { loaded ->
             _state.update {
@@ -162,8 +162,13 @@ class ModuleController(
 
     internal suspend fun updateConfigAndWait(
         reportFailure: Boolean = true,
+        requiredDriver: String? = null,
         transform: (ModuleConfig) -> ModuleConfig,
-    ): Boolean = persistConfigNow(reportFailure = reportFailure, transform = transform)
+    ): Boolean = persistConfigNow(
+        reportFailure = reportFailure,
+        requiredDriver = requiredDriver,
+        transform = transform,
+    )
 
     internal suspend fun <T> mutateConfigExternally(
         mutation: suspend () -> T,
@@ -241,6 +246,7 @@ class ModuleController(
     private suspend fun persistConfigNow(
         inlineConflict: Boolean = false,
         reportFailure: Boolean = true,
+        requiredDriver: String? = null,
         transform: (ModuleConfig) -> ModuleConfig,
     ): Boolean {
         // A failed read leaves display defaults in memory. Never write them back as a full config.
@@ -259,7 +265,7 @@ class ModuleController(
                 } catch (_: ConfigConflict) {
                     // Only the fresh snapshot below can establish a conflict.
                 }
-                val saved = configRepository.update { latest ->
+                val saved = configRepository.update(requiredDriver) { latest ->
                     confirmed = latest
                     transform(latest)
                 }

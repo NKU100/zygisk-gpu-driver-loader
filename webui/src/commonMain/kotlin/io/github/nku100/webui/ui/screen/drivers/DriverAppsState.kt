@@ -2,11 +2,20 @@ package io.github.nku100.webui.ui.screen.drivers
 
 import io.github.nku100.webui.app.AppSortConfig
 import io.github.nku100.webui.app.sortPackages
+import io.github.nku100.webui.data.ConfigConflict
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.PackageSettings
+import io.github.nku100.webui.data.mergeField
 import io.github.nku100.webui.data.putOrRemoveDefault
 import io.github.nku100.webui.data.withNormalizedTargetPackages
 import io.github.nku100.webui.platform.PackageInfo
+
+internal sealed interface DriverAppsSaveResult {
+    data object Saved : DriverAppsSaveResult
+    data object Failed : DriverAppsSaveResult
+    data object DriverUnavailable : DriverAppsSaveResult
+    data class Conflict(val latest: ModuleConfig) : DriverAppsSaveResult
+}
 
 enum class DriverAppSelection {
     OFF,
@@ -74,31 +83,42 @@ data class DriverAppsDraft(
 
     fun reset(): DriverAppsDraft = copy(selections = emptyMap())
 
+    internal fun reviewedAgainst(latest: ModuleConfig): DriverAppsDraft {
+        val fresh = fromPackages(driverId, baselines.keys, latest)
+        // OFF means unbind this driver. Never clear a replacement chosen on another client.
+        return fresh.copy(selections = selections.filter { (name, selection) ->
+            selection != fresh.baselineSelection(name)
+        })
+    }
+
+    internal fun conflictsWith(latest: ModuleConfig): Boolean = try {
+        applyTo(latest)
+        false
+    } catch (_: ConfigConflict) {
+        true
+    }
+
     fun applyTo(config: ModuleConfig): ModuleConfig {
         if (selections.isEmpty()) return config
         val normalized = config.withNormalizedTargetPackages()
-        var targetPackages = normalized.targetPackages
+        val targetPackages = normalized.targetPackages.toMutableSet()
         val settings = normalized.packageSettings.toMutableMap()
         for ((packageName, selection) in selections) {
             val base = baselines[packageName] ?: continue
             if (selection == base.selection(driverId)) continue
-            val hookEnabled = selection == DriverAppSelection.ON
-            targetPackages = if (hookEnabled) {
-                if (packageName in targetPackages) targetPackages else targetPackages + packageName
-            } else {
-                targetPackages.filterNot { it == packageName }
-            }
-            val currentSettings = settings[packageName] ?: PackageSettings()
-            val updatedSettings = when (selection) {
-                DriverAppSelection.ON,
-                DriverAppSelection.INDETERMINATE,
-                -> currentSettings.copy(driverId = driverId)
-                DriverAppSelection.OFF -> currentSettings.copy(driverId = "")
-            }
-            settings.putOrRemoveDefault(packageName, updatedSettings)
+            val current = settings[packageName] ?: PackageSettings()
+            // A checkbox edits the binding and hook together. A note can change independently.
+            val (selectedDriver, enabled) = mergeField(
+                before = base.driverId to base.hookEnabled,
+                requested = (if (selection == DriverAppSelection.OFF) "" else driverId) to
+                    (selection == DriverAppSelection.ON),
+                current = current.driverId to (packageName in targetPackages),
+            )
+            if (enabled) targetPackages.add(packageName) else targetPackages.remove(packageName)
+            settings.putOrRemoveDefault(packageName, current.copy(driverId = selectedDriver))
         }
         return normalized.copy(
-            targetPackages = targetPackages,
+            targetPackages = targetPackages.toList(),
             packageSettings = settings,
         )
     }
@@ -108,14 +128,20 @@ data class DriverAppsDraft(
             driverId: String,
             packages: List<PackageInfo>,
             config: ModuleConfig,
+        ): DriverAppsDraft = fromPackages(driverId, packages.map { it.packageName }, config)
+
+        private fun fromPackages(
+            driverId: String,
+            names: Collection<String>,
+            config: ModuleConfig,
         ): DriverAppsDraft {
             val targets = config.targetPackages.toSet()
-            val baselines = packages.associate { pkg ->
-                val settings = config.packageSettings[pkg.packageName]
-                pkg.packageName to DriverAppBaseline(
-                    packageName = pkg.packageName,
+            val baselines = names.associateWith { name ->
+                val settings = config.packageSettings[name]
+                DriverAppBaseline(
+                    packageName = name,
                     driverId = settings?.driverId.orEmpty(),
-                    hookEnabled = pkg.packageName in targets,
+                    hookEnabled = name in targets,
                     hasNote = !settings?.note.isNullOrBlank(),
                 )
             }

@@ -23,7 +23,11 @@ import io.github.nku100.webui.generated.resources.Res
 import io.github.nku100.webui.generated.resources.back
 import io.github.nku100.webui.generated.resources.cancel
 import io.github.nku100.webui.generated.resources.driver_apps_config_load_failed
+import io.github.nku100.webui.generated.resources.driver_apps_conflict_message
+import io.github.nku100.webui.generated.resources.driver_apps_conflict_title
 import io.github.nku100.webui.generated.resources.driver_apps_discard_all
+import io.github.nku100.webui.generated.resources.driver_apps_driver_unavailable
+import io.github.nku100.webui.generated.resources.driver_apps_review
 import io.github.nku100.webui.generated.resources.driver_apps_save_failed
 import io.github.nku100.webui.generated.resources.driver_apps_unsaved_message
 import io.github.nku100.webui.generated.resources.driver_apps_unsaved_title
@@ -42,7 +46,7 @@ import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 
 @Composable
-fun DriverAppsRoute(
+internal fun DriverAppsRoute(
     driver: DriverInfo,
     appsState: AppsState,
     moduleState: ModuleState,
@@ -50,7 +54,7 @@ fun DriverAppsRoute(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     saveScope: CoroutineScope,
-    onSave: suspend (DriverAppsDraft) -> Boolean,
+    onSave: suspend (DriverAppsDraft) -> DriverAppsSaveResult,
 ) {
     if (!moduleState.configReady || !appsState.hasLoaded ||
         (appsState.packageListFailed && appsState.packages.isEmpty())
@@ -95,15 +99,24 @@ fun DriverAppsRoute(
     val searchOpen = searchPanel.phase == SearchPanelPhase.Expanding ||
         searchPanel.phase == SearchPanelPhase.Expanded
     val failureMessage = stringResource(Res.string.driver_apps_save_failed)
-    LaunchedEffect(editor.saveStatus) {
-        when (editor.saveStatus) {
-            DriverAppsSaveStatus.Saved -> onBack()
-            DriverAppsSaveStatus.Failed -> {
-                PlatformBridge.toast(failureMessage)
-                editor.acknowledgeFailure()
+    val unavailableMessage = stringResource(Res.string.driver_apps_driver_unavailable)
+    val result = editor.saveResult
+    val conflict = result is DriverAppsSaveResult.Conflict
+    LaunchedEffect(result) {
+        when (result) {
+            DriverAppsSaveResult.Saved -> onBack()
+            DriverAppsSaveResult.Failed, DriverAppsSaveResult.DriverUnavailable -> {
+                PlatformBridge.toast(
+                    if (result == DriverAppsSaveResult.DriverUnavailable) unavailableMessage else failureMessage,
+                )
+                editor.dismissFailure()
             }
             else -> Unit
         }
+    }
+
+    fun dismissDialog() {
+        if (conflict) editor.dismissFailure() else editor.showExitConfirm = false
     }
 
     fun requestExit() {
@@ -115,10 +128,10 @@ fun DriverAppsRoute(
         }
     }
 
-    OverlayBackHandler(enabled = editor.saving || editor.showExitConfirm || searchOpen || editor.draft.hasChanges) {
+    OverlayBackHandler(enabled = editor.saving || conflict || editor.showExitConfirm || searchOpen || editor.draft.hasChanges) {
         when {
             editor.saving -> Unit
-            editor.showExitConfirm -> editor.showExitConfirm = false
+            conflict || editor.showExitConfirm -> dismissDialog()
             searchOpen -> searchPanel.collapse()
             else -> requestExit()
         }
@@ -153,39 +166,45 @@ fun DriverAppsRoute(
                 onSave = editor::save,
             )
 
-            if (editor.showExitConfirm) {
+            if (conflict || editor.showExitConfirm) {
                 OverlayDialog(
-                    title = stringResource(Res.string.driver_apps_unsaved_title),
+                    title = stringResource(
+                        if (conflict) Res.string.driver_apps_conflict_title else Res.string.driver_apps_unsaved_title,
+                    ),
                     show = true,
-                    onDismissRequest = { editor.showExitConfirm = false },
+                    onDismissRequest = ::dismissDialog,
                 ) {
-                    OverlayBackHandler(onBack = { editor.showExitConfirm = false })
+                    OverlayBackHandler(onBack = ::dismissDialog)
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = stringResource(Res.string.driver_apps_unsaved_message),
+                            text = stringResource(
+                                if (conflict) Res.string.driver_apps_conflict_message else Res.string.driver_apps_unsaved_message,
+                            ),
                             color = colorScheme.onSurface,
                             fontSize = 14.sp,
                         )
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                        ) {
-                            DriverTextActionButton(
-                                text = stringResource(Res.string.driver_apps_discard_all),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("driver-apps-discard-confirm"),
-                                onClick = {
+                        DriverTextActionButton(
+                            text = stringResource(
+                                if (conflict) Res.string.driver_apps_review else Res.string.driver_apps_discard_all,
+                            ),
+                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+                                .testTag(if (conflict) "driver-apps-review" else "driver-apps-discard-confirm"),
+                            onClick = {
+                                if (conflict) {
+                                    editor.reviewChanges()
+                                } else {
                                     editor.showExitConfirm = false
                                     onBack()
-                                },
-                                destructive = true,
-                            )
-                            DriverTextActionButton(
-                                text = stringResource(Res.string.cancel),
-                                modifier = Modifier.fillMaxWidth().testTag("driver-apps-discard-cancel"),
-                                onClick = { editor.showExitConfirm = false },
-                            )
-                        }
+                                }
+                            },
+                            destructive = !conflict,
+                        )
+                        DriverTextActionButton(
+                            text = stringResource(Res.string.cancel),
+                            modifier = Modifier.fillMaxWidth()
+                                .testTag(if (conflict) "driver-apps-review-cancel" else "driver-apps-discard-cancel"),
+                            onClick = ::dismissDialog,
+                        )
                     }
                 }
             }

@@ -8,19 +8,17 @@ import io.github.nku100.webui.ui.component.SearchPanelState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-internal enum class DriverAppsSaveStatus { Idle, Saving, Saved, Failed }
-
 internal class DriverAppsEditor(
     initialDraft: DriverAppsDraft,
     private val scope: CoroutineScope,
-    private val persist: suspend (DriverAppsDraft) -> Boolean,
+    private val persist: suspend (DriverAppsDraft) -> DriverAppsSaveResult,
 ) {
     var draft by mutableStateOf(initialDraft)
         private set
-    var saveStatus by mutableStateOf(DriverAppsSaveStatus.Idle)
+    var saveResult by mutableStateOf<DriverAppsSaveResult?>(null)
         private set
-    val saving: Boolean
-        get() = saveStatus == DriverAppsSaveStatus.Saving || saveStatus == DriverAppsSaveStatus.Saved
+    var saving by mutableStateOf(false)
+        private set
     val searchPanel = SearchPanelState()
     var query by mutableStateOf("")
     var sortConfig by mutableStateOf(AppSortConfig())
@@ -41,15 +39,26 @@ internal class DriverAppsEditor(
     }
 
     fun save() {
-        if (saving || !draft.hasChanges) return
+        if (saving || saveResult != null || !draft.hasChanges) return
         val snapshot = draft
-        saveStatus = DriverAppsSaveStatus.Saving
+        saving = true
         scope.launch {
-            saveStatus = if (persist(snapshot)) DriverAppsSaveStatus.Saved else DriverAppsSaveStatus.Failed
+            try {
+                saveResult = persist(snapshot)
+            } finally {
+                saving = saveResult == DriverAppsSaveResult.Saved
+            }
         }
     }
 
-    fun acknowledgeFailure() {
-        if (saveStatus == DriverAppsSaveStatus.Failed) saveStatus = DriverAppsSaveStatus.Idle
+    fun dismissFailure() {
+        if (!saving) saveResult = null
+    }
+
+    fun reviewChanges() {
+        val conflict = saveResult as? DriverAppsSaveResult.Conflict ?: return
+        draft = draft.reviewedAgainst(conflict.latest)
+        onlyModified = draft.hasChanges
+        saveResult = null
     }
 }

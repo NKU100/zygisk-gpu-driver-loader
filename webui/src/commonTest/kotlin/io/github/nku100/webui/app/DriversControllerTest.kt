@@ -18,6 +18,7 @@ import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.platform.RootEnvironment
 import io.github.nku100.webui.platform.PackageInfo
 import io.github.nku100.webui.ui.screen.drivers.DriverAppsDraft
+import io.github.nku100.webui.ui.screen.drivers.DriverAppsSaveResult
 import io.github.nku100.webui.ui.screen.drivers.DriverListStatus
 import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
 import io.github.nku100.webui.ui.screen.drivers.DriverSortType
@@ -41,6 +42,18 @@ class DriversControllerTest {
         var failWrites: Boolean = false,
     ) : TestConfigFileStore() {
         var writes = 0
+        var guardedDrivers = emptySet<String>()
+
+        override suspend fun replaceIfUnchanged(
+            path: String,
+            expected: String?,
+            content: String,
+            requiredDrivers: Set<String>,
+        ): Boolean {
+            guardedDrivers = requiredDrivers
+            return super.replaceIfUnchanged(path, expected, content, requiredDrivers)
+        }
+
         override suspend fun exists(path: String): Boolean = path in files
 
         override suspend fun read(path: String): String =
@@ -429,7 +442,7 @@ class DriversControllerTest {
         )
         files.files[ModuleInfo.CONFIG_PATH] = ConfigRepository.encode(original)
 
-        assertFalse(drivers.saveDriverApps(unsafeDraft))
+        assertEquals(DriverAppsSaveResult.Failed, drivers.saveDriverApps(unsafeDraft))
         module.setEnableBlur(!original.enableBlur)
         yield()
         assertEquals(original, repository.load())
@@ -439,7 +452,7 @@ class DriversControllerTest {
         // Missing module.prop must not block a successful config retry.
         val draft = DriverAppsDraft.create(installed.driverId, packages, module.state.value.config)
             .toggle("com.example.new")
-        assertTrue(drivers.saveDriverApps(draft))
+        assertEquals(DriverAppsSaveResult.Saved, drivers.saveDriverApps(draft))
         assertEquals(
             original.copy(
                 targetPackages = original.targetPackages + "com.example.new",
@@ -462,12 +475,156 @@ class DriversControllerTest {
             installed.driverId, listOf(PackageInfo("com.example.new", "New")), ModuleConfig(),
         ).toggle("com.example.new")
 
-        assertFalse(drivers.saveDriverApps(draft))
+        assertEquals(DriverAppsSaveResult.Failed, drivers.saveDriverApps(draft))
         assertFalse(files.exists(ModuleInfo.CONFIG_PATH))
         module.load()
         yield()
-        assertTrue(drivers.saveDriverApps(draft))
+        assertEquals(DriverAppsSaveResult.Saved, drivers.saveDriverApps(draft))
         assertEquals(listOf("com.example.new"), repository.load().targetPackages)
+    }
+
+    private val batchApps = listOf(PackageInfo("game.one", "One"), PackageInfo("game.two", "Two"))
+
+    private suspend fun CoroutineScope.withBatch(
+        block: suspend (DriversController, ModuleController, ConfigRepository, DriverAppsDraft) -> Unit,
+    ) {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val disk = ConfigRepository(files)
+        val module = createModuleController(files, disk, this)
+        module.load()
+        yield()
+        val controller = DriversController(module, this, listInstalled = { listOf(installed) })
+        controller.load()
+        yield()
+        val draft = DriverAppsDraft.create(installed.driverId, batchApps, module.state.value.config)
+            .toggle("game.one").toggle("game.two")
+        block(controller, module, disk, draft)
+    }
+
+    @Test
+    fun batchPreservesAnotherClientsSwitchAndNotes() = runTest {
+        withBatch { controller, _, disk, draft ->
+            disk.update {
+                it.copy(
+                    enabled = false,
+                    packageSettings = mapOf(
+                        "game.one" to PackageSettings(note = "same app"),
+                        "other" to PackageSettings(note = "other app", driverId = "other"),
+                    ),
+                )
+            }
+            assertEquals(DriverAppsSaveResult.Saved, controller.saveDriverApps(draft))
+            val saved = disk.load()
+            assertFalse(saved.enabled)
+            assertEquals(PackageSettings(note = "same app", driverId = installed.driverId), saved.packageSettings["game.one"])
+            assertEquals(PackageSettings(note = "other app", driverId = "other"), saved.packageSettings["other"])
+        }
+    }
+
+    @Test
+    fun oneChangedDriverRejectsBothRowsAndKeepsDraft() = runTest {
+        withBatch { controller, module, disk, draft ->
+            val latest = disk.update {
+                it.copy(packageSettings = mapOf("game.two" to PackageSettings(driverId = "external", note = "keep")))
+            }
+            assertEquals(DriverAppsSaveResult.Conflict(latest), controller.saveDriverApps(draft))
+            assertEquals(latest, disk.load())
+            assertEquals(latest, module.state.value.config)
+            assertEquals(2, draft.modifiedCount)
+        }
+    }
+
+    @Test
+    fun concurrentlyEnabledSystemDriverRejectsTheEntireBatch() = runTest {
+        withBatch { controller, _, disk, draft ->
+            val latest = disk.update { it.copy(targetPackages = listOf("game.two")) }
+            assertEquals(DriverAppsSaveResult.Conflict(latest), controller.saveDriverApps(draft))
+            assertEquals(latest, disk.load())
+        }
+    }
+
+    @Test
+    fun identicalExternalBindingDoesNotConflictWithTheRemainingRow() = runTest {
+        withBatch { controller, _, disk, draft ->
+            disk.update {
+                it.copy(
+                    targetPackages = listOf("game.two"),
+                    packageSettings = mapOf("game.two" to PackageSettings(driverId = installed.driverId)),
+                )
+            }
+            assertEquals(DriverAppsSaveResult.Saved, controller.saveDriverApps(draft))
+            assertEquals(setOf("game.one", "game.two"), disk.load().targetPackages.toSet())
+        }
+    }
+
+    @Test
+    fun staleBatchCannotRecreateAnUninstalledDriverOrRestoreOldBindings() = runTest {
+        val original = ModuleConfig(packageSettings = mapOf("other" to PackageSettings(driverId = installed.driverId)))
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val disk = ConfigRepository(files)
+        disk.update { original }
+        val module = createModuleController(files, disk, this)
+        module.load()
+        yield()
+        var available = listOf(installed)
+        val controller = DriversController(module, this, listInstalled = { available })
+        controller.load()
+        yield()
+        val draft = DriverAppsDraft.create(installed.driverId, batchApps, original).toggle("game.one")
+        available = emptyList()
+        disk.update { it.copy(packageSettings = emptyMap()) }
+        val writes = files.writes
+        assertEquals(DriverAppsSaveResult.DriverUnavailable, controller.saveDriverApps(draft))
+        assertEquals(writes, files.writes)
+        assertEquals(ModuleConfig(), disk.load())
+        assertTrue(controller.state.value.drivers.isEmpty())
+        assertEquals(disk.load(), module.state.value.config)
+        assertEquals(1, draft.modifiedCount)
+    }
+
+    @Test
+    fun batchRefusesAnUnverifiedDriverListAndCanRetry() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val disk = ConfigRepository(files)
+        val module = createModuleController(files, disk, this)
+        module.load()
+        yield()
+        var fail = false
+        val controller = DriversController(module, this, listInstalled = {
+            if (fail) error("offline")
+            listOf(installed)
+        })
+        controller.load()
+        yield()
+        val draft = DriverAppsDraft.create(installed.driverId, batchApps, ModuleConfig()).toggle("game.one")
+        fail = true
+        assertEquals(DriverAppsSaveResult.Failed, controller.saveDriverApps(draft))
+        assertEquals(ModuleConfig(), disk.load())
+        assertEquals(DriverListStatus.STALE, controller.state.value.listStatus)
+        fail = false
+        assertEquals(DriverAppsSaveResult.Saved, controller.saveDriverApps(draft))
+        assertEquals(installed.driverId, disk.load().packageSettings["game.one"]?.driverId)
+    }
+
+    @Test
+    fun evenAnUnbindOnlyBatchGuardsItsDriverDuringPublication() = runTest {
+        val original = ModuleConfig(packageSettings = mapOf("game.one" to PackageSettings(driverId = installed.driverId)))
+        val files = FakeFileStore(mutableMapOf(
+            ModuleInfo.MODULE_PROP_PATH to moduleProp,
+            ModuleInfo.CONFIG_PATH to ConfigRepository.encode(original),
+        ))
+        val disk = ConfigRepository(files)
+        val module = createModuleController(files, disk, this)
+        module.load()
+        yield()
+        val controller = DriversController(module, this, listInstalled = { listOf(installed) })
+        controller.load()
+        yield()
+        val draft = DriverAppsDraft.create(installed.driverId, batchApps, original).toggle("game.one")
+
+        assertEquals(DriverAppsSaveResult.Saved, controller.saveDriverApps(draft))
+        assertEquals(setOf(installed.driverId), files.guardedDrivers)
+        assertEquals(ModuleConfig(), disk.load())
     }
 
     @Test
@@ -501,7 +658,7 @@ class DriversControllerTest {
             .toggle("com.example.on")
             .toggle("com.example.off")
 
-        assertTrue(controller.saveDriverApps(draft))
+        assertEquals(DriverAppsSaveResult.Saved, controller.saveDriverApps(draft))
 
         val saved = configRepository.load()
         assertEquals(setOf("com.example.off"), saved.targetPackages.toSet())
@@ -549,14 +706,14 @@ class DriversControllerTest {
         ).toggle("com.example.off")
         files.failWrites = true
 
-        assertFalse(controller.saveDriverApps(draft))
+        assertEquals(DriverAppsSaveResult.Failed, controller.saveDriverApps(draft))
 
         assertEquals(original, moduleController.state.value.config)
         assertEquals(original, configRepository.load())
         assertTrue(draft.hasChanges)
         assertTrue(toasts.isEmpty(), "The editor reports a single localized error for batch saves")
         files.failWrites = false
-        assertTrue(controller.saveDriverApps(draft))
+        assertEquals(DriverAppsSaveResult.Saved, controller.saveDriverApps(draft))
         assertEquals(listOf("com.example.on", "com.example.off"), configRepository.load().targetPackages)
     }
 

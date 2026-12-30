@@ -127,6 +127,10 @@
     <string name="driver_apps_discard_all">放弃全部修改</string>
     <string name="driver_apps_no_matches">没有匹配的应用。</string>
     <string name="driver_apps_config_load_failed">无法读取模块配置</string>
+    <string name="driver_apps_conflict_title">应用配置已更改</string>
+    <string name="driver_apps_conflict_message">其他位置更改了部分应用的驱动或启用状态，本次未保存。核对时会显示最新配置，并保留仍未生效的修改。</string>
+    <string name="driver_apps_review">核对修改</string>
+    <string name="driver_apps_driver_unavailable">驱动已不可用，未保存修改。草稿已保留。</string>
     <string name="driver_apps_save_failed">无法保存修改，请重试。</string>
     <plurals name="driver_apps_save_count">
         <item quantity="other">保存 %1$d 项修改</item>

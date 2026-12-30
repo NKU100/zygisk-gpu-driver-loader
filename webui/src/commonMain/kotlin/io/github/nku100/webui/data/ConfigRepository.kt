@@ -24,7 +24,10 @@ class ConfigRepository(
     suspend fun load(): ModuleConfig = decode(parse(read()))
 
     /** Replays a pure edit on a fresh snapshot if another writer wins the race to publish. */
-    suspend fun update(edit: (ModuleConfig) -> ModuleConfig): ModuleConfig {
+    suspend fun update(
+        requiredDriver: String? = null,
+        edit: (ModuleConfig) -> ModuleConfig,
+    ): ModuleConfig {
         repeat(3) {
             val snapshot = read()
             val raw = parse(snapshot)
@@ -32,7 +35,8 @@ class ConfigRepository(
             val next = edit(current).withNormalizedTargetPackages()
             if (current == next) return current
             val encoded = encode(raw, next)
-            val requiredDrivers = current.requiredDriversFor(next)
+            // Even an unbind-only batch belongs to a particular installed driver.
+            val requiredDrivers = current.requiredDriversFor(next) + listOfNotNull(requiredDriver)
             if (files.replaceIfUnchanged(configPath, snapshot, encoded, requiredDrivers)) return next
         }
         throw ConfigConflict(contended = true)

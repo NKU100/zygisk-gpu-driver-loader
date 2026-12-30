@@ -127,6 +127,10 @@
     <string name="driver_apps_discard_all">Discard all changes</string>
     <string name="driver_apps_no_matches">No matching apps.</string>
     <string name="driver_apps_config_load_failed">Could not load the module configuration</string>
+    <string name="driver_apps_conflict_title">App settings changed</string>
+    <string name="driver_apps_conflict_message">Some driver or hook settings changed elsewhere. Nothing was saved. Review your pending changes against the latest settings before saving again.</string>
+    <string name="driver_apps_review">Review changes</string>
+    <string name="driver_apps_driver_unavailable">Driver unavailable. Changes were not saved. Your draft is still here.</string>
     <string name="driver_apps_save_failed">Could not save changes. Try again.</string>
     <plurals name="driver_apps_save_count">
         <item quantity="one">Save %1$d change</item>

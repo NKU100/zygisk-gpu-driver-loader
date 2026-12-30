@@ -11,10 +11,11 @@ import io.github.nku100.webui.data.DriverReleaseAsset
 import io.github.nku100.webui.data.DriverRepository
 import io.github.nku100.webui.data.DriverSources
 import io.github.nku100.webui.data.ModuleConfig
-import io.github.nku100.webui.platform.PickedDriverZip
 import io.github.nku100.webui.data.mergeField
+import io.github.nku100.webui.platform.PickedDriverZip
 import io.github.nku100.webui.platform.awaitNextFrame
 import io.github.nku100.webui.ui.screen.drivers.DriverAppsDraft
+import io.github.nku100.webui.ui.screen.drivers.DriverAppsSaveResult
 import io.github.nku100.webui.ui.screen.drivers.DriverImportUiState
 import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
@@ -85,14 +86,30 @@ class DriversController internal constructor(
         }
     }
 
-    suspend fun saveDriverApps(draft: DriverAppsDraft): Boolean {
-        if (_state.value.drivers.none { it.driverId == draft.driverId }) return false
-        return try {
-            moduleController.updateConfigAndWait(reportFailure = false) { config -> draft.applyTo(config) }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            false
+    internal suspend fun saveDriverApps(draft: DriverAppsDraft): DriverAppsSaveResult {
+        if (!moduleController.state.value.configReady) return DriverAppsSaveResult.Failed
+        suspend fun checkDriver(): DriverAppsSaveResult? {
+            if (!refreshDriverList()) return DriverAppsSaveResult.Failed
+            if (_state.value.drivers.any { it.driverId == draft.driverId }) return null
+            moduleController.loadConfig()
+            return DriverAppsSaveResult.DriverUnavailable
+        }
+
+        checkDriver()?.let { return it }
+        val saved = moduleController.updateConfigAndWait(
+            reportFailure = false,
+            requiredDriver = draft.driverId,
+            transform = draft::applyTo,
+        )
+        if (saved) return DriverAppsSaveResult.Saved
+
+        // A removal can also win the lock after the initial list refresh.
+        checkDriver()?.let { return it }
+        val latest = moduleController.state.value.config
+        return if (draft.conflictsWith(latest)) {
+            DriverAppsSaveResult.Conflict(latest)
+        } else {
+            DriverAppsSaveResult.Failed
         }
     }
 
@@ -280,16 +297,19 @@ class DriversController internal constructor(
         }
     }
 
-    private suspend fun refreshDriverList() {
+    private suspend fun refreshDriverList(): Boolean {
         // The initial load can still be in flight when an import or deletion starts a newer read.
         val requestId = ++listRequestId
         try {
             val installed = listInstalled()
-            if (requestId == listRequestId) _state.update { it.withVerifiedList(installed) }
+            if (requestId != listRequestId) return false
+            _state.update { it.withVerifiedList(installed) }
+            return true
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
             if (requestId == listRequestId) _state.update { it.afterListFailure() }
+            return false
         }
     }
 

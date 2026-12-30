@@ -290,7 +290,10 @@ fun App(viewModel: AppViewModel) {
                         }
                     }
                     entry<Route.DriverApps> { key ->
-                        val driver = driversState.drivers.firstOrNull { it.driverId == key.driverId }
+                        val installed = driversState.drivers.firstOrNull { it.driverId == key.driverId }
+                        // Keep a dirty editor open when another client removes this driver.
+                        val initial = retain(key.driverId) { installed }
+                        val driver = installed ?: initial
                         if (driver == null) {
                             LaunchedEffect(key.driverId) {
                                 navigator.pop()
