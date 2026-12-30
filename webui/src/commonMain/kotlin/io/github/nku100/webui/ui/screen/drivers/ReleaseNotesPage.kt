@@ -3,16 +3,22 @@ package io.github.nku100.webui.ui.screen.drivers
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -29,31 +35,51 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.semantics.CollectionItemInfo
+import androidx.compose.ui.semantics.collectionItemInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mikepenz.markdown.compose.LocalMarkdownA11yLabels
+import com.mikepenz.markdown.compose.LocalMarkdownComponents
 import com.mikepenz.markdown.compose.Markdown
 import com.mikepenz.markdown.compose.MarkdownElement
 import com.mikepenz.markdown.compose.components.markdownComponents
+import com.mikepenz.markdown.compose.elements.LocalTableRowIndex
 import com.mikepenz.markdown.compose.elements.MarkdownAlert
+import com.mikepenz.markdown.compose.elements.MarkdownCodeBackground
+import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
+import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
 import com.mikepenz.markdown.compose.elements.MarkdownTable
-import com.mikepenz.markdown.compose.elements.MarkdownTableHeader
-import com.mikepenz.markdown.compose.elements.MarkdownTableRow
+import com.mikepenz.markdown.compose.elements.MarkdownTableBasicText
 import com.mikepenz.markdown.model.DefaultMarkdownColors
 import com.mikepenz.markdown.model.DefaultMarkdownTypography
 import com.mikepenz.markdown.model.MarkdownAlertType
 import com.mikepenz.markdown.model.NoOpImageTransformerImpl
 import com.mikepenz.markdown.model.State
 import com.mikepenz.markdown.model.MarkdownState
+import com.mikepenz.markdown.model.markdownAlertDimens
+import com.mikepenz.markdown.model.markdownAlertPadding
 import com.mikepenz.markdown.model.markdownAnnotator
+import com.mikepenz.markdown.model.markdownDimens
+import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.utils.findAlertType
 import com.mikepenz.markdown.utils.resolveImageAlt
@@ -79,6 +105,9 @@ import io.github.nku100.webui.ui.util.topBarInsetsPadding
 import org.jetbrains.compose.resources.stringResource
 import org.intellij.markdown.MarkdownTokenTypes.Companion.EOL
 import org.intellij.markdown.MarkdownElementTypes.IMAGE
+import org.intellij.markdown.ast.ASTNode
+import org.intellij.markdown.flavours.gfm.GFMElementTypes.HEADER
+import org.intellij.markdown.flavours.gfm.GFMTokenTypes.CELL
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -92,6 +121,12 @@ import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+
+private val NotesBodyStyle = TextStyle(fontSize = 15.sp, lineHeight = 23.sp)
+private val NotesSummaryStyle = NotesBodyStyle.copy(
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+)
+private val NotesBlockSpacing = 12.dp
 
 @Composable
 internal fun ReleaseNotesPage(
@@ -139,10 +174,10 @@ internal fun ReleaseNotesPage(
         LazyColumn(
             modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection).then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier),
             contentPadding = PaddingValues(start = 16.dp, top = insets.calculateTopPadding(), end = 16.dp, bottom = insets.calculateBottomPadding() + bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(NotesBlockSpacing),
         ) {
             item(key = "release") {
-                Column(Modifier.padding(top = 10.dp, bottom = 8.dp)) {
+                Column(Modifier.padding(top = 10.dp)) {
                     Text(release.title.ifBlank { release.tag }, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(release.tag, Modifier.weight(1f, fill = false), fontSize = 13.sp, color = colorScheme.onSurfaceVariantSummary)
@@ -201,25 +236,45 @@ private fun ReleaseMarkdown(
             }
         }
     }
-    val body = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 23.sp, color = c.onSurface)
+    val body = NotesBodyStyle.copy(color = c.onSurface)
+    fun heading(size: Int) = body.copy(fontSize = size.sp, lineHeight = (size * 1.25f).sp, fontWeight = FontWeight.SemiBold)
     val mono = body.copy(fontFamily = FontFamily.Monospace)
     val typography = DefaultMarkdownTypography(
-        h1 = body.copy(fontSize = 22.sp), h2 = body.copy(fontSize = 19.sp), h3 = body.copy(fontSize = 17.sp),
-        h4 = body, h5 = body, h6 = body, text = body, paragraph = body, code = mono, inlineCode = mono,
+        h1 = heading(29), h2 = heading(24), h3 = heading(20), h4 = heading(18), h5 = heading(16), h6 = heading(15),
+        text = body, paragraph = body, code = mono.copy(fontSize = 13.sp, lineHeight = 20.sp), inlineCode = mono,
         quote = body, ordered = body, bullet = body, list = body,
         textLink = TextLinkStyles(style = SpanStyle(color = c.primary)), table = body,
+        alertTitle = body.copy(fontWeight = FontWeight.SemiBold),
     )
     val colors = DefaultMarkdownColors(
-        text = c.onSurface, codeBackground = c.surface, inlineCodeBackground = c.surface,
-        dividerColor = c.onSurface.copy(alpha = .15f), tableBackground = c.surface,
+        text = c.onSurface, codeBackground = c.surfaceVariant, inlineCodeBackground = c.surfaceVariant,
+        dividerColor = c.outline.copy(alpha = .5f), tableBackground = c.surface,
         highlightText = c.onSurface, highlightBackground = c.primary.copy(alpha = .18f),
     )
+    val codeBlock: @Composable (String, String?, TextStyle) -> Unit = { code, language, style ->
+        MarkdownCodeBackground(colors.codeBackground, Modifier.fillMaxWidth(), RoundedCornerShape(10.dp), language = language) {
+            BasicText(code, Modifier.horizontalScroll(rememberScrollState()).padding(16.dp), style)
+        }
+    }
     val components = markdownComponents(
+        codeFence = { MarkdownCodeFence(it.content, it.node, block = codeBlock) },
+        codeBlock = { MarkdownCodeBlock(it.content, it.node, block = codeBlock) },
+        blockQuote = { quote ->
+            val label = LocalMarkdownA11yLabels.current.blockquote
+            NotesBlocks(
+                quote.content, quote.node.children, spacing = 8.dp,
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = label }.drawBehind {
+                    val width = 3.dp.toPx()
+                    val x = if (layoutDirection == LayoutDirection.Ltr) width / 2 else size.width - width / 2
+                    drawLine(colors.dividerColor, Offset(x, 0f), Offset(x, size.height), width)
+                }.padding(start = 14.dp),
+            )
+        },
         table = { table ->
             MarkdownTable(
                 content = table.content, node = table.node, style = table.typography.table, columnWidth = null,
-                headerBlock = { values, header, width, style -> MarkdownTableHeader(values, header, width, style, maxLines = Int.MAX_VALUE) },
-                rowBlock = { values, header, width, style -> MarkdownTableRow(values, header, width, style, maxLines = Int.MAX_VALUE) },
+                headerBlock = { values, row, _, style -> NotesTableRow(values, row, style) },
+                rowBlock = { values, row, _, style -> NotesTableRow(values, row, style) },
             )
         },
         image = { image -> Text(image.node.resolveImageAlt(image.content).orEmpty(), style = image.typography.text) },
@@ -271,11 +326,7 @@ private fun ReleaseMarkdown(
                 }
             }
         }
-        Column(modifier) {
-            nodes.take(visibleLimit).forEach { node ->
-                key(node.startOffset, node.type) { MarkdownElement(node, components, state.content) }
-            }
-        }
+        NotesBlocks(state.content, nodes.take(visibleLimit), spacing = NotesBlockSpacing, modifier = modifier)
     }
 
     CompositionLocalProvider(LocalUriHandler provides uriHandler) {
@@ -283,6 +334,14 @@ private fun ReleaseMarkdown(
             markdownState = cached ?: rememberMarkdownState(text),
             colors = colors,
             typography = typography,
+            padding = markdownPadding(
+                list = 0.dp, listItemTop = 2.dp, listItemBottom = 2.dp,
+                alert = markdownAlertPadding(
+                    container = PaddingValues(start = 14.dp), content = PaddingValues(0.dp),
+                    bar = PaddingValues.Absolute(left = 1.5.dp), titleSpacing = 8.dp,
+                ),
+            ),
+            dimens = markdownDimens(tableCellPadding = 8.dp, alert = markdownAlertDimens(barThickness = 3.dp)),
             components = components,
             annotator = imageAltAnnotator,
             imageTransformer = NoOpImageTransformerImpl(),
@@ -294,6 +353,38 @@ private fun ReleaseMarkdown(
 }
 
 @Composable
+private fun NotesBlocks(content: String, nodes: List<ASTNode>, spacing: Dp, modifier: Modifier) {
+    val components = LocalMarkdownComponents.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(spacing)) {
+        nodes.forEach { node ->
+            if (node.type != EOL) {
+                key(node.startOffset, node.type) { MarkdownElement(node, components, content, includeSpacer = false) }
+            }
+        }
+    }
+}
+
+// The renderer exposes one padding value for both axes. Keep its table scrolling and inline text rendering.
+@Composable
+private fun NotesTableRow(content: String, row: ASTNode, style: TextStyle) {
+    val header = row.type == HEADER
+    val rowIndex = if (header) 0 else LocalTableRowIndex.current
+    val cellStyle = if (header) style.copy(fontWeight = FontWeight.SemiBold) else style
+    Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+        row.children.filter { it.type == CELL }.forEachIndexed { index, cell ->
+            Box(
+                Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 6.dp).semantics {
+                    if (header) heading()
+                    collectionItemInfo = CollectionItemInfo(rowIndex, 1, index, 1)
+                },
+            ) {
+                MarkdownTableBasicText(content, cell, cellStyle, maxLines = Int.MAX_VALUE)
+            }
+        }
+    }
+}
+
+@Composable
 private fun NotesSectionRow(summary: String, open: Boolean, onClick: () -> Unit) {
     val c = colorScheme
     val angle by animateFloatAsState(if (open) 90f else 0f, tween(170))
@@ -301,11 +392,23 @@ private fun NotesSectionRow(summary: String, open: Boolean, onClick: () -> Unit)
     val title = emphasized?.groupValues?.get(1) ?: summary.substringBefore(':').ifBlank { summary }
     val detail = if (emphasized != null) summary.removeRange(emphasized.range).trim().trimStart(':', ' ') else summary.substringAfter(':', "").trim()
     val label = buildAnnotatedString {
-        withStyle(SpanStyle(color = if (open) c.primary else c.onSurface, fontWeight = FontWeight.SemiBold)) { append(title) }
-        if (detail.isNotBlank()) withStyle(SpanStyle(color = c.onSurfaceVariantSummary, fontSize = 14.sp)) { append(" $detail") }
+        withStyle(SpanStyle(color = c.onSurface, fontWeight = FontWeight.SemiBold)) { append(title) }
+        if (detail.isNotBlank()) withStyle(SpanStyle(color = c.onSurfaceVariantSummary)) { append(" $detail") }
     }
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 48.dp).padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.size(14.dp).rotate(angle), tint = if (open) c.primary else c.onSurfaceVariantSummary)
-        Text(label, Modifier.padding(start = 10.dp), fontSize = 15.sp, lineHeight = 21.sp)
+    val firstLineHeight = with(LocalDensity.current) { NotesSummaryStyle.lineHeight.toDp() }
+    // Keep Compose's minimum touch target from extending into the paragraph gap or the expanded text.
+    val parent = LocalViewConfiguration.current
+    val titleConfig = remember(parent) {
+        object : ViewConfiguration by parent {
+            override val minimumTouchTargetSize = parent.minimumTouchTargetSize.copy(height = 0.dp)
+        }
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides titleConfig) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+            Box(Modifier.height(firstLineHeight), contentAlignment = Alignment.Center) {
+                Icon(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.size(14.dp).rotate(angle), tint = c.onSurfaceVariantSummary)
+            }
+            Text(label, Modifier.padding(start = 10.dp), style = NotesSummaryStyle)
+        }
     }
 }
