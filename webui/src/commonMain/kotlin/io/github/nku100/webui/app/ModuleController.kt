@@ -8,6 +8,7 @@ import io.github.nku100.webui.data.ModuleMetadata
 import io.github.nku100.webui.data.ModuleRepository
 import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.data.mergeEdits
+import io.github.nku100.webui.data.withPackageSettings
 import io.github.nku100.webui.data.withTargetPackageEnabled
 import io.github.nku100.webui.platform.RootEnvironment
 import io.github.nku100.webui.ui.screen.settings.UpdateChannel
@@ -103,7 +104,7 @@ class ModuleController(
         }
     }
 
-    private suspend fun loadConfig(): String? = configMutex.withLock {
+    internal suspend fun loadConfig(): String? = configMutex.withLock {
         val result = loadPart { configRepository.load() }
         result.value?.let { loaded ->
             _state.update {
@@ -147,11 +148,18 @@ class ModuleController(
     ): Boolean = persistConfigNow(inlineConflict) { config ->
         val current = config.packageSettings[packageName] ?: PackageSettings()
         val merged = current.mergeEdits(before, requested)
-        if (merged == current) config else config.copy(packageSettings = config.packageSettings + (packageName to merged))
+        if (merged == current) config else config.withPackageSettings(packageName, merged)
     }
 
-    internal suspend fun updateConfigAndWait(transform: (ModuleConfig) -> ModuleConfig): Boolean =
-        persistConfigNow(transform = transform)
+    internal suspend fun updateConfigAndWait(
+        reportFailure: Boolean = true,
+        requiredDriver: String? = null,
+        transform: (ModuleConfig) -> ModuleConfig,
+    ): Boolean = persistConfigNow(
+        reportFailure = reportFailure,
+        requiredDriver = requiredDriver,
+        transform = transform,
+    )
 
     internal suspend fun <T> mutateConfigExternally(
         mutation: suspend () -> T,
@@ -228,11 +236,13 @@ class ModuleController(
 
     private suspend fun persistConfigNow(
         inlineConflict: Boolean = false,
+        reportFailure: Boolean = true,
+        requiredDriver: String? = null,
         transform: (ModuleConfig) -> ModuleConfig,
     ): Boolean {
         // A failed read leaves display defaults in memory. Never write them back as a full config.
         if (!_state.value.configReady) {
-            toast("Cannot save changes until the configuration is loaded.")
+            if (reportFailure) toast("Cannot save changes until the configuration is loaded.")
             return false
         }
         return configMutex.withLock {
@@ -246,7 +256,7 @@ class ModuleController(
                 } catch (_: ConfigConflict) {
                     // Only the fresh snapshot below can establish a conflict.
                 }
-                val saved = configRepository.update { latest ->
+                val saved = configRepository.update(requiredDriver) { latest ->
                     confirmed = latest
                     transform(latest)
                 }
@@ -257,11 +267,11 @@ class ModuleController(
                 throw error
             } catch (conflict: ConfigConflict) {
                 publishConfig(confirmed)
-                if (!inlineConflict || conflict.contended) notifyConflict()
+                if (reportFailure && (!inlineConflict || conflict.contended)) notifyConflict()
                 false
             } catch (error: Throwable) {
                 publishConfig(confirmed)
-                toast("Failed to save config: ${error.message ?: "unknown error"}")
+                if (reportFailure) toast("Failed to save config: ${error.message ?: "unknown error"}")
                 false
             }
         }

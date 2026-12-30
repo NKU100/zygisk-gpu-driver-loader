@@ -3,6 +3,7 @@ package io.github.nku100.webui.app
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.nku100.webui.data.configuredPackages
+import io.github.nku100.webui.data.recoverDriverDownloads
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -26,5 +27,6 @@ class AppViewModel : ViewModel() {
         container.moduleController.load()
         container.appsController.load()
         container.driversController.load()
+        viewModelScope.launch { recoverDriverDownloads() }
     }
 }

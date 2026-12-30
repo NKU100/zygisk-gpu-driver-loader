@@ -524,8 +524,9 @@ DriverLoadResult prepareDriver([[maybe_unused]] zygisk::Api *api, [[maybe_unused
                                std::string &driverDirectory, std::string &hookDirectory) {
     DriverLoadResult result{DriverLoadStatus::InvalidDriver, "unsupported ABI (requires arm64-v8a)", {}, {}};
 #if defined(__aarch64__)
-    if (android_get_device_api_level() < 28) {
-        result.reason = "Android 9 or newer required";
+    if (android_get_device_api_level() < __ANDROID_API__) {
+        result.status = DriverLoadStatus::UnsupportedDevice;
+        result.reason = "Android API " + std::to_string(__ANDROID_API__) + " or newer required";
         return result;
     }
     std::string gpuModel;

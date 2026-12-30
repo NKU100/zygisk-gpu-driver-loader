@@ -50,6 +50,7 @@ The full license text is in `LICENSES/GPL-3.0-or-later.txt`.
 | Noto Sans SC | `webui/src/commonMain/composeResources/font/noto_sans_sc_regular.woff2` | SIL Open Font License 1.1. Embedded font metadata identifies Noto Sans SC and copyright © 2014–2021 Adobe, with “Source” as a Reserved Font Name. See [Noto CJK](https://github.com/notofonts/noto-cjk). |
 | Android NDK libc++ | Static C++ runtime linked into native module binaries | Apache-2.0 WITH LLVM-exception; see the [LLVM libc++ license](https://github.com/llvm/llvm-project/blob/main/libcxx/LICENSE.TXT). The Apache license and LLVM exception text are included below. |
 | Kotlin, Compose Multiplatform, AndroidX, Miuix, AppIconLoader, and KotlinX libraries | Dependencies resolved by the Gradle build | Their upstream projects publish Apache-2.0 notices; versions are pinned in `gradle/libs.versions.toml` and the build files. See [Miuix](https://github.com/compose-miuix-ui/miuix), [AppIconLoader](https://github.com/zhanghai/AppIconLoader), [Kotlin](https://github.com/JetBrains/kotlin), [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform), and [AndroidX](https://github.com/androidx/androidx). Transitive dependencies may carry separate notices. |
+| Multiplatform Markdown Renderer | Release notes Markdown rendering in `webui/` | Apache-2.0; [upstream repository](https://github.com/mikepenz/multiplatform-markdown-renderer). Version is pinned in `gradle/libs.versions.toml`. See `LICENSES/Apache-2.0.txt`. |
 
 License texts shipped with the module ZIP are in `LICENSES/`:
 

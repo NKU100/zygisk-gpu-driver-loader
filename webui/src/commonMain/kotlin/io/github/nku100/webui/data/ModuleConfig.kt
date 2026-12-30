@@ -61,6 +61,20 @@ data class PackageSettings(
     val note: String = "",
 )
 
+internal fun MutableMap<String, PackageSettings>.putOrRemoveDefault(packageName: String, settings: PackageSettings) {
+    if (settings == PackageSettings()) {
+        remove(packageName)
+    } else {
+        this[packageName] = settings
+    }
+}
+
+internal fun ModuleConfig.withPackageSettings(packageName: String, settings: PackageSettings): ModuleConfig {
+    val updated = packageSettings.toMutableMap()
+    updated.putOrRemoveDefault(packageName, settings)
+    return copy(packageSettings = updated)
+}
+
 internal fun PackageSettings.mergeEdits(before: PackageSettings, requested: PackageSettings) = copy(
     note = mergeField(before.note, requested.note, note),
 )

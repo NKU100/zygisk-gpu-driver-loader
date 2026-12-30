@@ -16,6 +16,11 @@ data class HttpTextResponse(
     val statusCode: Int,
     val text: String,
     val error: String? = null,
+    val link: String? = null,
+    val remaining: Int? = null,
+    val resetSeconds: Long? = null,
+    val retryAfter: Long? = null,
+    val notes: List<String>? = null,
 )
 
 /**

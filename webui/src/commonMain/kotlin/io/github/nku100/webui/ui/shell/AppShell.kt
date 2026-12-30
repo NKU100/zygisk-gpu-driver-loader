@@ -41,6 +41,9 @@ import io.github.nku100.webui.ui.screen.MainPagerState
 import io.github.nku100.webui.ui.screen.apps.AppsActions
 import io.github.nku100.webui.ui.screen.apps.AppsPage
 import io.github.nku100.webui.ui.screen.apps.AppsSearchOverlay
+import io.github.nku100.webui.ui.screen.drivers.DriversActions
+import io.github.nku100.webui.ui.screen.drivers.DriversPage
+import io.github.nku100.webui.ui.screen.drivers.DriversUiState
 import io.github.nku100.webui.ui.screen.home.HomeActions
 import io.github.nku100.webui.ui.screen.home.HomePage
 import io.github.nku100.webui.ui.screen.home.HomeUiState
@@ -63,14 +66,17 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun AppShell(
     moduleState: ModuleState,
     appsState: AppsState,
+    driversState: DriversUiState,
     moduleController: ModuleController,
     appsController: AppsController,
+    driversActions: DriversActions,
     pagerState: PagerState,
     mainPagerState: MainPagerState,
     appsSearchPanel: SearchPanelState,
@@ -81,7 +87,8 @@ fun AppShell(
         if (moduleState.configReady) appsState.installedTargetCount else null
     }
     val enableFloatingBottomBar = config.enableFloatingBottomBar
-    val enableFloatingBottomBarBlur = config.enableFloatingBottomBarBlur && enableFloatingBottomBar
+    val enableFloatingBottomBarBlur = enableFloatingBottomBar && config.enableFloatingBottomBarBlur &&
+        isRuntimeShaderSupported()
     val navigator = LocalNavigator.current
 
     val appsScrollBehavior = MiuixScrollBehavior()
@@ -275,6 +282,20 @@ fun AppShell(
                                 isActive = isActive,
                             )
                         }
+                        BottomTab.DRIVERS -> {
+                            val installedPackageNames = remember(appsState.packages) {
+                                appsState.packages.mapTo(mutableSetOf()) { it.packageName }
+                            }
+                            DriversPage(
+                                state = driversState,
+                                config = config,
+                                installedPackageNames = installedPackageNames,
+                                actions = driversActions,
+                                bottomPadding = bottomPadding,
+                                enableBlur = config.enableBlur,
+                                isActive = isActive,
+                            )
+                        }
                         BottomTab.SETTINGS -> {
                             SettingsPage(
                                 uiState = SettingsUiState.fromConfig(
@@ -287,7 +308,6 @@ fun AppShell(
                                     onUpdateChannelChange = moduleController::setUpdateChannel,
                                     onOpenThemeSettings = { navigator.push(Route.ThemeSettings) },
                                     onOpenAbout = { navigator.push(Route.About) },
-                                    onOpenDrivers = { navigator.push(Route.Drivers) },
                                 ),
                                 bottomPadding = bottomPadding,
                                 enableBlur = config.enableBlur,

@@ -4,13 +4,12 @@ import io.github.nku100.webui.data.DriverDeleteResult
 import io.github.nku100.webui.data.DriverInfo
 import io.github.nku100.webui.data.DriverRepository
 import kotlinx.coroutines.await
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlin.js.Promise
 
 private var ksuBridge: JsAny? = null
 
-private fun requireKsuBridge(): JsAny {
+internal fun requireKsuBridge(): JsAny {
     ksuBridge?.let { return it }
     return retainKsuBridgeJs()?.also { ksuBridge = it }
         ?: error("KernelSU bridge is not initialized")
@@ -82,36 +81,29 @@ private external fun ksuExecJs(bridge: JsAny, command: String, options: JsAny): 
 (url, maxBytes, timeoutMillis) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMillis);
-    return fetch(url, {
-        method: 'GET',
-        headers: { 'Accept': 'application/vnd.github+json' },
+    let worker;
+    const task = fetch(url, {
+        headers: { Accept: 'application/vnd.github+json' },
         signal: controller.signal,
-        redirect: 'follow'
-    }).then(async (response) => {
-        if (!response.ok) {
-            let detail = '';
-            try { detail = (await response.text()).slice(0, 4096); } catch (_) {}
-            return { statusCode: response.status, text: detail, error: '' };
-        }
-        if (!response.body || typeof response.body.getReader !== 'function') {
-            const buffer = await response.arrayBuffer();
-            if (buffer.byteLength > maxBytes) {
-                return { statusCode: response.status, text: '', error: 'Response exceeds size limit' };
-            }
-            return { statusCode: response.status, text: new TextDecoder('utf-8').decode(buffer), error: '' };
-        }
+        cache: 'no-store'
+    }).then(async response => {
+        const result = {statusCode: response.status, headers: response.headers, text: '', error: ''};
+        const limit = response.ok ? maxBytes : 4096;
+        if (!response.body) return result;
         const reader = response.body.getReader();
         const chunks = [];
         let total = 0;
-        while (true) {
-            const { done, value } = await reader.read();
+        for (;;) {
+            const {done, value} = await reader.read();
             if (done) break;
-            total += value.byteLength;
-            if (total > maxBytes) {
-                try { await reader.cancel(); } catch (_) {}
-                return { statusCode: response.status, text: '', error: 'Response exceeds size limit' };
+            const size = Math.min(value.byteLength, limit - total);
+            chunks.push(value.subarray(0, size));
+            total += size;
+            if (size !== value.byteLength) {
+                reader.cancel().catch(() => {});
+                if (response.ok) throw Error('Response exceeds size limit');
+                break;
             }
-            chunks.push(value);
         }
         const bytes = new Uint8Array(total);
         let offset = 0;
@@ -119,18 +111,33 @@ private external fun ksuExecJs(bridge: JsAny, command: String, options: JsAny): 
             bytes.set(chunk, offset);
             offset += chunk.byteLength;
         }
-        return { statusCode: response.status, text: new TextDecoder('utf-8').decode(bytes), error: '' };
-    }).catch((error) => {
-        const message = error && error.name === 'AbortError'
-            ? 'Request timed out'
-            : String((error && error.message) || error);
-        return { statusCode: 0, text: '', error: message };
-    }).finally(() => {
+        if (!response.ok || !url.includes('/releases?')) {
+            result.text = new TextDecoder('utf-8').decode(bytes);
+            return result;
+        }
+        worker = new Worker('release-worker.js');
+        const fields = await new Promise((resolve, reject) => {
+            controller.signal.onabort = () => reject(Error('Request timed out'));
+            worker.onmessage = ({data}) => data.error ? reject(Error(data.error)) : resolve(data);
+            worker.onerror = e => reject(Error(e.message || 'Release worker failed'));
+            worker.postMessage(bytes, [bytes.buffer]);
+        });
+        return Object.assign(result, fields);
+    }).catch(error => ({
+        statusCode: 0, text: '',
+        error: error.name === 'AbortError' ? 'Request timed out' : String(error.message || error)
+    })).finally(() => {
         clearTimeout(timer);
+        if (worker) worker.terminate();
     });
+    task.cancel = () => controller.abort();
+    return task;
 }
 """)
 private external fun fetchReleaseMetadataJs(url: String, maxBytes: Int, timeoutMillis: Int): Promise<JsAny>
+
+@JsFun("(task) => task.cancel()")
+private external fun cancelMetadataJs(task: Promise<JsAny>)
 
 @JsFun("(response) => response.statusCode")
 private external fun getHttpStatusCode(response: JsAny): Int
@@ -140,6 +147,15 @@ private external fun getHttpText(response: JsAny): String
 
 @JsFun("(response) => response.error")
 private external fun getHttpError(response: JsAny): String
+
+@JsFun("(response, key) => response.headers ? response.headers.get(key) : null")
+private external fun getHeader(response: JsAny, key: String): String?
+
+@JsFun("(response) => response.notes ? response.notes.length : -1")
+private external fun getNoteCount(response: JsAny): Int
+
+@JsFun("(response, index) => response.notes[index]")
+private external fun getNote(response: JsAny, index: Int): String
 
 // Empty JS object for default exec options
 @JsFun("() => ({})")
@@ -347,7 +363,7 @@ private object WebViewFileInput : RawFileInput {
     override fun close(id: String): Boolean = ksuInputStreamCloseJs(requireKsuBridge(), id)
 }
 
-private object WebViewFileOutput : RawFileOutput {
+internal object WebViewFileOutput : RawFileOutput {
     override fun open(path: String, append: Boolean): String =
         ksuOutputStreamOpenJs(requireKsuBridge(), path, append)
     override fun write(id: String, base64: String): Boolean =
@@ -396,11 +412,21 @@ actual object PlatformBridge {
         if (maxBytes !in 1..Int.MAX_VALUE.toLong() || timeoutMillis !in 1..Int.MAX_VALUE.toLong()) {
             return HttpTextResponse(0, "", "Invalid request limits")
         }
-        val result = fetchReleaseMetadataJs(url, maxBytes.toInt(), timeoutMillis.toInt()).await<JsAny>()
+        val task = fetchReleaseMetadataJs(url, maxBytes.toInt(), timeoutMillis.toInt())
+        val result = try {
+            task.await<JsAny>()
+        } finally {
+            cancelMetadataJs(task)
+        }
         return HttpTextResponse(
             statusCode = getHttpStatusCode(result),
             text = getHttpText(result),
             error = getHttpError(result).takeIf { it.isNotEmpty() },
+            link = getHeader(result, "Link"),
+            remaining = getHeader(result, "X-RateLimit-Remaining")?.toIntOrNull(),
+            resetSeconds = getHeader(result, "X-RateLimit-Reset")?.toLongOrNull(),
+            retryAfter = getHeader(result, "Retry-After")?.toLongOrNull(),
+            notes = getNoteCount(result).takeIf { it >= 0 }?.let { size -> List(size) { getNote(result, it) } },
         )
     }
 
@@ -434,7 +460,7 @@ actual object PlatformBridge {
     }
 
     actual suspend fun readFile(path: String): String =
-        readBytesChunked(WebViewFileInput, path) { yield() }.decodeToString()
+        readBytesChunked(WebViewFileInput, path, afterChunk = WebViewIoScheduler()::yieldIfNeeded).decodeToString()
 
     actual suspend fun readFileTail(path: String, maxLines: Int): String =
         tailLinesText(ksuReadFileTailJs(requireKsuBridge(), path, maxLines), maxLines)
@@ -446,7 +472,7 @@ actual object PlatformBridge {
         Json.decodeFromString(ksuListDirectoryJs(requireKsuBridge(), path))
 
     actual suspend fun writeFile(path: String, content: String) {
-        writeBytesChunked(WebViewFileOutput, path, content.encodeToByteArray()) { yield() }
+        writeBytesChunked(WebViewFileOutput, path, content.encodeToByteArray(), afterChunk = WebViewIoScheduler()::yieldIfNeeded)
     }
 
     actual suspend fun clearFile(path: String) {

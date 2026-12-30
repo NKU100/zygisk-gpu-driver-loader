@@ -9,14 +9,14 @@ Zygisk GPU Driver Loader built from the Zygisk Module WebUI Template, with a Com
 - **KernelSU**: KernelSU v3.3.2+ WebView renders packaged `webroot/` assets from the module ZIP.
 - **Magisk**: standalone Android APK (`webui-app`) provides the same UI through native Android and root-shell code.
 
-The KernelSU WebView path uses only raw `window.ksu` APIs: `exec`, `toast`, `enableEdgeToEdge`, `pm()` v1, `io()` v1, and `ksu://icon/`. It has no legacy API fallback, mock mode, browser preview, development-server workflow, or standalone host target.
+The KernelSU WebView path uses only raw `window.ksu` APIs: `exec`, `spawn` (online driver transfers), `toast`, `enableEdgeToEdge`, `pm()` v1, `io()` v1, and `ksu://icon/`. It has no legacy API fallback, mock mode, browser preview, development-server workflow, or standalone host target.
 
 ## Documentation Lifecycle
 
-- Keep durable design decisions in `docs/superpowers/specs/` or relevant user-facing documentation.
-- Treat files under `docs/superpowers/plans/` as temporary execution plans; do not commit them.
-- If a plan contains a decision that remains useful after the task, extract it into a spec or user-facing documentation before committing.
-- Before committing, inspect the staged file list and remove session notes, temporary plans, and other process artifacts.
+- Commit design specs under `docs/superpowers/specs/` on the feature branch. Before merging into `master`, remove those specs with `git rm` and commit the removal on that branch. Earlier commits preserve the designs.
+- Keep execution plans in `docs/superpowers/plans/` and never commit them.
+- Record lasting decisions in the relevant user guide or developer documentation.
+- Before committing, check that the staged files contain no session notes, plans, or other temporary artifacts.
 
 ## Build Commands
 
@@ -43,7 +43,7 @@ The KernelSU WebView path uses only raw `window.ksu` APIs: `exec`, `toast`, `ena
 Before editing, read this guide plus the relevant README, Gradle files, and scripts. If a module or Gradle task is unfamiliar, inspect `./gradlew projects` and `./gradlew tasks --all` instead of guessing names. Keep edits within the requested scope and preserve the driver importer's validation, root-owned storage, and failure recovery behavior.
 
 `commonTest` logic tests run on the Android host JVM with `:webui:testAndroidHostTest`.
-Driver archive validation and import behavior are covered there and in `module/src/test`; run the commands in `docs/development.md` when touching driver storage or packaging.
+Host tests cover archive validation and import behavior. The arm64 installation check also exercises the packaged download worker with a fake provider. Run the checks in `docs/development.md` when touching driver storage or packaging.
 
 ## Verification Workflow
 
@@ -103,19 +103,21 @@ Add platform-specific behavior by declaring the `expect` contract in `commonMain
 - `ModuleRepository` reads runtime metadata from `module.prop` and rewrites stable/beta `updateJson` URLs.
 - `LogRepository` lists and reads `/data/adb/<moduleId>/logs/YYYY-MM-DD[-N].log` pages, returning at most the last 1000 lines per page; parsing and filtering remain pure common code. Legacy `module.log` files are ignored.
 - `PackageActions` validates package names and builds quoted launch, force-stop, and restart commands.
-- `DriverRepository` validates archives and root-owned driver records; `DriversController` owns installed drivers, local ZIP selection, repository releases, download progress, and binding updates.
+- `rememberDriverZipPicker` opens the system picker. `DriversController` starts the temporary copy only after accepting a selection and manages the shared import dialog, installed drivers, repository configuration, and bindings. `DriverStager` validates ZIP structure and content in common code. Android uses `Inflater(true)` in private cache and WebView uses `DecompressionStream("deflate-raw")` with KernelSU I/O. `DriverRepository` rechecks staged files before publishing root-owned driver records.
+- `ReleaseCatalog` shares GitHub requests and rate limits across repository screens. Preserve the order of raw IDs before filtering ZIPs. `ReleaseCache` tracks version history separately from the repository description and stars, which share one request and revision. APK and WebUI writers use a common file lock. Keep `release-worker.js` in sync with the fields consumed by `DriverSources`.
+- Online ZIP transfers use Android's download service. The APK calls `DownloadManager`. WebUI starts `download-driver.sh` with `ksu.spawn` and signals cancellation by deleting a per-transfer marker. Only a completed, size-checked snapshot reaches `DriverStager`. Keep download cleanup scoped to the owning request and preserve other transfers during recovery.
 - Controllers apply optimistic config/channel updates, roll back on write failure, and report failures through toast.
 - `ModuleConfig` flows to native C++ via companion IPC (`OP_READ_CONFIG`); module metadata comes from `module.gradle.kts`.
 
 ### UI Architecture
 
 - **Entry**: `ui/App.kt` creates `AppViewModel`, owns `MainPagerState`, `ShellBackState`, and the hoisted Apps `SearchPanelState`.
-- **Navigation**: JetBrains Navigation 3 with `Route.Main`, `Route.Logs`, `Route.About`, `Route.Drivers`, `Route.ThemeSettings`, and `Route.AppProfile(packageName)`.
-- **Shell**: `ui/shell/AppShell.kt` owns the explicit three-tab Pager layout, bottom bar, and `AppsSearchOverlay` above the main Scaffold.
-- **Tabs**: Home, Apps, and Settings (`BottomTab` enum). Logs opens from the Apps top bar and GPU driver management opens from Settings. Navigation state stays in the central back coordinator; overlays use `OverlayBackHandler`.
+- **Navigation**: JetBrains Navigation 3 with `Route.Main`, `Route.Logs`, `Route.About`, `Route.DriverRepositories`, `Route.DriverReleases(repository)`, `Route.DriverReleaseNotes(repository, releaseId)`, `Route.DriverApps(driverId)`, `Route.ThemeSettings`, and `Route.AppProfile(packageName)`.
+- **Shell**: `ui/shell/AppShell.kt` owns the explicit four-tab Pager layout, bottom bar, and `AppsSearchOverlay` above the main Scaffold.
+- **Tabs**: Home, Apps, Drivers, and Settings (`BottomTab` enum). Logs opens from the Apps top bar; online driver repositories open from the Drivers top bar. Navigation state stays in the central back coordinator; overlays use `OverlayBackHandler`.
 - **Search**: `SearchPanelState` owns animation phase and anchor offset; `SearchDomainState` owns query and result status. Query and results stay intact during collapse and clear only when the collapse animation settles. The Apps and Logs top bars use `SearchTriggerButton`, which preserves the WebView IME primer. The Apps search panel lives in the shell; the Logs search panel lives in `LogsRoute`.
 - **Apps**: KernelSU-style top bar actions for logs, search, sorting, and overflow options. `AppsController` owns filter, search, and sort state. Target packages sort first, packages with non-default `PackageSettings` sort second, and remaining apps follow the selected app-name or package-name order, with optional reverse ordering. System apps stay visible when targeted or configured.
-- **Drivers**: `Route.Drivers` and `DriversController` retain the downstream GPU driver workflow for local ZIP import, repository downloads, installed driver management, and per-app bindings.
+- **Drivers**: Driver cards and sorting by app count use the last successfully loaded list of installed packages, including system apps. `AppStatusTag` separates enabled and configured-only counts by the per-app switch, independently of the global switch. Uninstalling a driver still clears all its bindings, including those for missing apps. `Route.DriverApps` edits bindings in batches. The Drivers tab provides local ZIP import and uninstall actions. Repository cards open a paged release list with per-file download actions. The notes route renders the selected release snapshot without fetching images or release data.
 - **Logs**: `LogsRoute` owns search, scroll, and detail-dialog state. A Miuix dropdown selects the active log file, search and level filtering apply to the selected file, refresh happens on entry and via pull-to-refresh, and no polling is used. The newest file is cleared while older files are deleted. Log entries use KernelSU-style cards with severity/PID/TID tags and open a Miuix `GlassDialog` containing the selectable raw line.
 - **Bottom bar**: hidden whenever the Apps search panel is not `Collapsed`; it never applies IME inset padding, so it cannot rise above the keyboard. The Apps overlay is composed after the main Scaffold and draws above the bar. Routes cover the shell and bottom bar.
 - **Back**: route-level overlays such as dialogs and Logs search register before the root dispatcher. Otherwise `resolveBack` uses fixed priority `HideIme`, `PopRoute`, `CollapseSearch`, `GoHome`, `Exit`. Android handles routes through `NavDisplay` and shell state through the root dispatcher; wasmJs uses one history adapter.
@@ -159,4 +161,4 @@ Add platform-specific behavior by declaring the `expect` contract in `commonMain
 
 ## Version Pinning
 
-See `gradle/libs.versions.toml` for plugin and library versions, `gradle/wrapper/gradle-wrapper.properties` for Gradle, and root `build.gradle.kts` for Android SDK, build tools, and NDK. `webui-app` uses a manifest override for Miuix Blur's API 33 requirement while retaining the template's minSdk 26.
+See `gradle/libs.versions.toml` for plugin and library versions, `gradle/wrapper/gradle-wrapper.properties` for Gradle, and root `build.gradle.kts` for Android SDK, build tools, and NDK. The module installer and APK require Android 12 (API 31) or newer. `webui-app` uses a manifest override for Miuix Blur's API 33 requirement.

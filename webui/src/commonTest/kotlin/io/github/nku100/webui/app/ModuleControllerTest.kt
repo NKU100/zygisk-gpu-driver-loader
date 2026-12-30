@@ -47,6 +47,28 @@ class ModuleControllerTest {
     """.trimIndent()
 
     @Test
+    fun slowRootProbeDoesNotBlockOrOverwriteEditsAfterConfigLoads() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val repository = ConfigRepository(files)
+        val original = ModuleConfig(themeMode = "DARK", targetPackages = listOf("com.example.keep"))
+        repository.update { original }
+        val pendingRoot = CompletableDeferred<RootEnvironment>()
+        val controller = ModuleController(repository, ModuleRepository(files), { pendingRoot.await() }, {}, this)
+
+        controller.load()
+        yield()
+        controller.toggleTargetPackage("com.example.new", true)
+        yield()
+        val beforeRoot = repository.load()
+        pendingRoot.complete(RootEnvironment())
+        yield()
+
+        val expected = original.copy(targetPackages = listOf("com.example.keep", "com.example.new"))
+        assertEquals(expected, beforeRoot)
+        assertEquals(expected, controller.state.value.config)
+    }
+
+    @Test
     fun loadPublishesConfigMetadataRootAndChannel() = runTest {
         val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
         val configRepository = ConfigRepository(files)
@@ -160,6 +182,37 @@ class ModuleControllerTest {
         assertTrue(controller.state.value.updateChannelVisible)
         assertEquals(1, toasts.size)
         assertTrue(toasts.single().contains("Failed to update channel"))
+    }
+
+    @Test
+    fun clearingNotesRemovesOnlyProfilesWithoutADriverAndKeepsHookState() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val repository = ConfigRepository(files)
+        val original = ModuleConfig(
+            targetPackages = listOf("app.note"),
+            packageSettings = mapOf(
+                "app.note" to PackageSettings(note = "remove"),
+                "app.bound" to PackageSettings(driverId = "driver-a", note = "remove"),
+                "app.legacy" to PackageSettings(),
+            ),
+        )
+        repository.update { original }
+        val controller = createController(files, repository, scope = this)
+        controller.load()
+        yield()
+
+        controller.savePackageSettings("app.note", controller.packageSettings("app.note"), PackageSettings())
+        controller.savePackageSettings("app.bound", controller.packageSettings("app.bound"), PackageSettings())
+        yield()
+
+        val expected = original.copy(
+            packageSettings = mapOf(
+                "app.bound" to PackageSettings(driverId = "driver-a"),
+                "app.legacy" to PackageSettings(),
+            ),
+        )
+        assertEquals(expected, controller.state.value.config)
+        assertEquals(expected, repository.load())
     }
 
     @Test

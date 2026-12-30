@@ -45,7 +45,27 @@ sha256sum() {
     fi
 }
 
+if (API=30; . "$TMPDIR/customize.sh") >"$install_test_dir/unsupported.log" 2>&1 ||
+    ! grep -Fq 'API 31' "$install_test_dir/unsupported.log" || [ -e "$TMPDIR/verify.sh" ]; then
+    printf 'Expected API 30 to be rejected before extraction\n' >&2
+    exit 1
+fi
+
+API=31
 . "$TMPDIR/customize.sh"
+
+if unzip -Z1 "$ZIPFILE" | grep -Eq '\.dex(\.sha256)?$'; then
+    printf 'Unexpected standalone DEX in module ZIP\n' >&2
+    exit 1
+fi
+if [ ! -s "$MODPATH/download-driver.sh" ] || grep -q '@MODULE_ID@' "$MODPATH/download-driver.sh"; then
+    printf 'Missing or unconfigured download worker\n' >&2
+    exit 1
+fi
+sh -n "$MODPATH/download-driver.sh"
+if [ "$test_arch:$test_has32bit" = arm64:false ]; then
+    bash "$(dirname "$0")/test-driver-download.sh" "$MODPATH/download-driver.sh"
+fi
 
 for library in $expected_libraries; do
     if [ ! -s "$MODPATH/zygisk/$library" ]; then

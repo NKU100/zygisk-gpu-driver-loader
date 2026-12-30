@@ -152,6 +152,71 @@ class DriverRepositoryMutationTest {
     }
 
     @Test
+    fun importStoresSourceAndDuplicateBackfillsOnlyMissingSource() {
+        val shell = InMemoryRootShell()
+        val local = DriverImportSource(
+            kind = DriverImportSourceKind.LOCAL_ZIP,
+            fileName = "Turnip.zip",
+        )
+        val first = assertIs<DriverImportResult.Accepted>(
+            completed { publish(shell, 'a', 1234L, source = local) },
+        ).driver
+
+        assertEquals(local, first.source)
+        assertEquals(local, shell.index().single().source)
+
+        val online = DriverImportSource(
+            kind = DriverImportSourceKind.ONLINE_RELEASE,
+            repository = "owner/drivers",
+            releaseTag = "v2",
+        )
+        val duplicate = assertIs<DriverImportResult.Accepted>(
+            completed { publish(shell, 'a', 9999L, source = online) },
+        ).driver
+
+        assertEquals(first, duplicate)
+        assertEquals(1234L, shell.index().single().importedAtEpochMillis)
+        assertEquals(local, shell.index().single().source)
+    }
+
+    @Test
+    fun duplicateImportBackfillsUnknownSourceWithoutChangingImportTime() {
+        val shell = InMemoryRootShell()
+        val first = assertIs<DriverImportResult.Accepted>(
+            completed { publish(shell, 'a', 1234L) },
+        ).driver
+        assertEquals(DriverImportSourceKind.UNKNOWN, first.source.kind)
+
+        val source = DriverImportSource(
+            kind = DriverImportSourceKind.ONLINE_RELEASE,
+            repository = "owner/drivers",
+            releaseTag = "v1",
+        )
+        val duplicate = assertIs<DriverImportResult.Accepted>(
+            completed { publish(shell, 'a', 9999L, source = source) },
+        ).driver
+
+        assertEquals(1234L, duplicate.importedAtEpochMillis)
+        assertEquals(source, duplicate.source)
+        assertEquals(1234L, shell.index().single().importedAtEpochMillis)
+        assertEquals(source, shell.index().single().source)
+    }
+
+    @Test
+    fun legacyIndexWithoutSourceDecodesAsUnknown() {
+        val shell = InMemoryRootShell()
+        val first = assertIs<DriverImportResult.Accepted>(
+            completed { publish(shell, 'a', 1L) },
+        ).driver
+        val oldJson = """[{"driverId":"${first.driverId}","name":"Driver a","libraryName":"liba.so","abi":"arm64-v8a","importedAtEpochMillis":1,"archiveSha256":"${"a".repeat(64)}"}]"""
+        shell.files["${shell.root}/index.json"] = oldJson.encodeToByteArray()
+
+        val stored = completed { DriverRepository.listStored(shell::exec) }.single()
+
+        assertEquals(DriverImportSourceKind.UNKNOWN, stored.source.kind)
+    }
+
+    @Test
     fun stagedFileHashMismatchIsRejected() {
         val shell = InMemoryRootShell()
         val staged = staged(shell, 'a', libraryBytes = arm64ElfHeader(), corruptLibraryHash = true)
@@ -302,10 +367,12 @@ class DriverRepositoryMutationTest {
         val imported = assertIs<DriverImportResult.Accepted>(completed { publish(shell, 'a', 1L) })
         val original = ModuleConfig(
             enabled = false,
-            targetPackages = listOf("example.active"),
+            targetPackages = listOf("example.active", "example.driverOnly"),
             packageSettings = mapOf(
                 "example.active" to PackageSettings(driverId = imported.driver.driverId, note = "active"),
                 "example.inactive" to PackageSettings(driverId = imported.driver.driverId, note = "inactive"),
+                "example.driverOnly" to PackageSettings(driverId = imported.driver.driverId),
+                "example.legacy" to PackageSettings(),
                 "example.other" to PackageSettings(driverId = "other-driver", note = "untouched"),
             ),
         )
@@ -315,11 +382,16 @@ class DriverRepositoryMutationTest {
             DriverRepository.deleteStoredAndResetBindings(imported.driver.driverId, shell::exec)
         }
 
-        val expected = original.copy(packageSettings = original.packageSettings.mapValues { (_, settings) ->
-            if (settings.driverId == imported.driver.driverId) settings.copy(driverId = "") else settings
-        })
+        val expected = original.copy(
+            packageSettings = mapOf(
+                "example.active" to PackageSettings(note = "active"),
+                "example.inactive" to PackageSettings(note = "inactive"),
+                "example.legacy" to PackageSettings(),
+                "example.other" to PackageSettings(driverId = "other-driver", note = "untouched"),
+            ),
+        )
         assertEquals(DriverDeleteResult.DELETED, outcome.result)
-        assertEquals(setOf("example.active", "example.inactive"), outcome.resetPackageNames.toSet())
+        assertEquals(setOf("example.active", "example.inactive", "example.driverOnly"), outcome.resetPackageNames.toSet())
         assertEquals(expected, outcome.updatedConfig)
         assertEquals(expected, Json.decodeFromString<ModuleConfig>(shell.text(ModuleInfo.CONFIG_PATH)))
         assertTrue(shell.index().isEmpty())
@@ -421,11 +493,12 @@ class DriverRepositoryMutationTest {
         libraryBytes: ByteArray = arm64ElfHeader(),
         includeAbi: Boolean = true,
         extraLibraries: Map<String, ByteArray> = emptyMap(),
+        source: DriverImportSource = DriverImportSource(),
         pause: suspend () -> Unit = {},
     ): DriverImportResult {
         val staged = staged(shell, suffix, libraryBytes, includeAbi, extraLibraries)
         pause()
-        return DriverRepository.publishStaged(staged, importedAt, shell::exec)
+        return DriverRepository.publishStaged(staged, importedAt, shell::exec, source)
     }
 
     private fun staged(
@@ -506,8 +579,8 @@ private class InMemoryRootShell {
         return when {
             "flock 9" in command -> execLocked(command)
             command.startsWith("umask 077; : > ") -> { files[args[0]] = byteArrayOf(); ok() }
-            command.startsWith("if [ -f ") && "base64 <" in command -> ok(files[args.first()]?.let { Base64.encode(it) }.orEmpty())
-            command.startsWith("cat ") -> files[args.first()]?.decodeToString()?.let(::ok) ?: failed()
+            command.startsWith("if [ -f ") && "base64 <" in command -> ok(files[args.first()]?.let { Base64.encode(it) } ?: "missing")
+            command.contains(" && cat ") -> files[args.first()]?.decodeToString()?.let(::ok) ?: failed()
             command.startsWith("mkdir -p ") -> {
                 directories += args[0]
                 if (!directories.add(args[1])) failed() else ok()
@@ -518,13 +591,24 @@ private class InMemoryRootShell {
                 files[path] = files.getValue(path) + Base64.decode(args[1])
                 ok()
             }
-            command.startsWith("od -An ") -> files[args.last()]?.let { bytes ->
-                ok(bytes.take(64).joinToString(" ") { it.toUByte().toString(16).padStart(2, '0') })
-            } ?: failed()
-            command.startsWith("sha256sum ") -> files[args[0]]?.let { ok("${Sha256.digestHex(it)}  ${args[0]}\n") } ?: failed()
+            command.contains(" && sha256sum ") -> {
+                val results = command.split(" && printf '!' && ").map { check ->
+                    val path = quoted.find(check)!!.groupValues[1]
+                    val bytes = files[path] ?: return failed()
+                    val header = if (" && od -An " in check) {
+                        bytes.take(64).joinToString(" ") { it.toUByte().toString(16).padStart(2, '0') }
+                    } else ""
+                    "${Sha256.digestHex(bytes)}  -\n$header"
+                }
+                ok(results.joinToString("!"))
+            }
+            command.startsWith("if test -f ") -> ok(if (args.all { it in files }) "present" else "missing")
+            command.startsWith("test -f ") && " && mv " in command ->
+                if (args[0] in files) move(args[1], args[2]) else failed()
             command.startsWith("test -f ") -> if (args.all { it in files }) ok() else failed()
             command.startsWith("test -d ") -> if (args.first() in directories) ok() else failed()
             command.startsWith("test -e ") -> if (args.first() in directories || args.first() in files) ok() else failed()
+            command.startsWith("test ! -e ") -> if (args.first() in directories || args.first() in files) failed() else ok()
             command.startsWith("if [ -e ") -> {
                 if (command.contains("rm -rf")) {
                     remove(args.last())
@@ -561,6 +645,10 @@ private class InMemoryRootShell {
                 }
                 line.startsWith("[ ! -s ") -> {
                     if (files[args[0]]?.isNotEmpty() == true) return ShellResult(STALE_SNAPSHOT, "", "created")
+                }
+                line.startsWith("test ! -e ") && (args[0] in files || args[0] in directories) -> {
+                    val code = if (line.endsWith("exit $STALE_SNAPSHOT")) STALE_SNAPSHOT else 1
+                    return ShellResult(code, "", "occupied")
                 }
                 line.startsWith("mv ") || line.startsWith("if [ -e ") || line.startsWith("test -f ") -> {
                     val result = exec(line.substringBefore(" || { ").substringBefore(" || exit "))

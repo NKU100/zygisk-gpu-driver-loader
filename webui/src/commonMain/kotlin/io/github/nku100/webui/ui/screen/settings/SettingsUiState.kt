@@ -55,7 +55,6 @@ data class SettingsActions(
     val onUpdateChannelChange: (UpdateChannel) -> Unit,
     val onOpenThemeSettings: () -> Unit,
     val onOpenAbout: () -> Unit = {},
-    val onOpenDrivers: () -> Unit = {},
 )
 
 data class ThemeSettingsActions(
