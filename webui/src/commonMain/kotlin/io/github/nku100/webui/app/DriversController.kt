@@ -15,6 +15,7 @@ import io.github.nku100.webui.data.DriverReleaseAsset
 import io.github.nku100.webui.data.DriverRepository
 import io.github.nku100.webui.data.DriverSources
 import io.github.nku100.webui.data.ModuleConfig
+import io.github.nku100.webui.data.mergeField
 import io.github.nku100.webui.platform.awaitNextFrame
 import io.github.nku100.webui.ui.screen.drivers.DriverDownloadUiState
 import io.github.nku100.webui.ui.screen.drivers.DriverListStatus
@@ -67,8 +68,15 @@ class DriversController(
 
     fun setPackageDriver(packageName: String, driverId: String) {
         val installed = _state.value.drivers
-        moduleController.updateConfig { config ->
-            config.withPackageDriver(packageName, driverId, installed) ?: config
+        if (driverId.isNotEmpty() && installed.none { it.driverId == driverId }) return
+        val before = moduleController.packageSettings(packageName).driverId
+        launchNow {
+            val saved = moduleController.updateConfigAndWait { config ->
+                val current = config.packageSettings[packageName]?.driverId.orEmpty()
+                val next = mergeField(before, driverId, current)
+                if (next == current) config else config.withPackageDriver(packageName, next, installed) ?: config
+            }
+            if (!saved) refreshDriverList()
         }
     }
 
@@ -225,14 +233,15 @@ class DriversController(
 
     private suspend fun saveDriverRepositories(repositories: List<String>): Boolean {
         return try {
+            val before = moduleController.state.value.config.driverRepositories
             val saved = moduleController.updateConfigAndWait {
-                it.copy(driverRepositories = repositories)
+                it.copy(driverRepositories = mergeField(before, repositories, it.driverRepositories))
             }
             if (!saved) {
                 _state.update { it.copy(sourceActionError = DriverSourceActionError.SAVE_FAILED) }
                 return false
             }
-            syncRepositories(repositories)
+            updateFromConfig(moduleController.state.value.config)
             _state.update { it.copy(sourceActionError = null) }
             true
         } catch (error: CancellationException) {

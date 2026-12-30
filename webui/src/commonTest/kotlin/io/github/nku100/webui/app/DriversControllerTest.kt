@@ -5,7 +5,7 @@ import io.github.nku100.webui.data.ConfigRepository
 import io.github.nku100.webui.data.DriverDeleteOutcome
 import io.github.nku100.webui.data.DriverDeleteResult
 import io.github.nku100.webui.data.DriverInfo
-import io.github.nku100.webui.data.FileStore
+import io.github.nku100.webui.data.TestConfigFileStore
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.ModuleRepository
 import io.github.nku100.webui.data.PackageSettings
@@ -24,7 +24,7 @@ class DriversControllerTest {
     private class FakeFileStore(
         val files: MutableMap<String, String> = mutableMapOf(),
         var failWrites: Boolean = false,
-    ) : FileStore {
+    ) : TestConfigFileStore() {
         override suspend fun exists(path: String): Boolean = path in files
 
         override suspend fun read(path: String): String =
@@ -55,7 +55,7 @@ class DriversControllerTest {
     fun loadPublishesInstalledDriversAndConfiguredRepositories() = runTest {
         val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
         val configRepository = ConfigRepository(files)
-        configRepository.save(ModuleConfig(driverRepositories = listOf("example/drivers")))
+        configRepository.update { ModuleConfig(driverRepositories = listOf("example/drivers")) }
         val moduleController = createModuleController(files, configRepository, CoroutineScope(coroutineContext))
         moduleController.load()
         yield()
@@ -71,6 +71,43 @@ class DriversControllerTest {
         assertEquals(DriverListStatus.FRESH, controller.state.value.listStatus)
         assertEquals(listOf(installed), controller.state.value.drivers)
         assertEquals(listOf("example/drivers"), controller.state.value.repositories)
+    }
+
+    @Test
+    fun staleSelectionCannotOverwriteAnotherClientsDriver() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val disk = ConfigRepository(files)
+        val moduleController = createModuleController(files, disk, this)
+        moduleController.load()
+        yield()
+        val controller = DriversController(moduleController, this, listInstalled = { listOf(installed) })
+        controller.load()
+        yield()
+        val latest = PackageSettings(driverId = "another", note = "other client")
+        disk.update { it.copy(packageSettings = mapOf("com.example.app" to latest)) }
+        controller.setPackageDriver("com.example.app", installed.driverId)
+        yield()
+        assertEquals(latest, disk.load().packageSettings["com.example.app"])
+        assertEquals(latest, moduleController.packageSettings("com.example.app"))
+    }
+
+    @Test
+    fun rejectedBindingRefreshesTheInstalledDriverList() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val module = createModuleController(files, ConfigRepository(files), this)
+        module.load()
+        yield()
+        var drivers = listOf(installed)
+        val controller = DriversController(module, this, listInstalled = { drivers })
+        controller.load()
+        yield()
+        assertEquals(drivers, controller.state.value.drivers)
+        drivers = emptyList()
+        files.failWrites = true
+        controller.setPackageDriver("com.example.app", installed.driverId)
+        yield()
+        assertTrue(controller.state.value.drivers.isEmpty())
+        assertEquals("", module.packageSettings("com.example.app").driverId)
     }
 
     @Test
@@ -99,7 +136,7 @@ class DriversControllerTest {
             moduleController.state.value.config.packageSettings.getValue("com.example.app").driverId,
         )
 
-        moduleController.savePackageSettings("com.example.app", PackageSettings(note = "keep"))
+        moduleController.savePackageSettings("com.example.app", PackageSettings(), PackageSettings(note = "keep"))
         yield()
 
         val saved = configRepository.load().packageSettings.getValue("com.example.app")
@@ -149,7 +186,7 @@ class DriversControllerTest {
                 "com.example.app" to PackageSettings(driverId = installed.driverId, note = "keep"),
             ),
         )
-        configRepository.save(original)
+        configRepository.update { original }
         val moduleController = createModuleController(files, configRepository, CoroutineScope(coroutineContext))
         moduleController.load()
         yield()
