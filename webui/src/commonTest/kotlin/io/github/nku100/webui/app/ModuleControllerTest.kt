@@ -12,6 +12,7 @@ import io.github.nku100.webui.ui.screen.settings.UpdateChannel
 import io.github.nku100.webui.ui.theme.ThemeMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import kotlin.test.Test
@@ -24,6 +25,7 @@ class ModuleControllerTest {
     private class FakeFileStore(
         val files: MutableMap<String, String> = mutableMapOf(),
         var failWrites: Boolean = false,
+        val writeGate: CompletableDeferred<Unit>? = null,
     ) : TestConfigFileStore() {
         override suspend fun exists(path: String): Boolean = path in files
 
@@ -31,6 +33,7 @@ class ModuleControllerTest {
             files[path] ?: error("Missing file: $path")
 
         override suspend fun write(path: String, content: String) {
+            writeGate?.await()
             if (failWrites) error("write failed")
             files[path] = content
         }
@@ -363,13 +366,48 @@ class ModuleControllerTest {
     }
 
     @Test
-    fun twoClientsCannotOverwriteEachOthersPageScale() = runTest {
-        withTwoClients(this) { first, second, disk ->
-            first.setPageScale(0.9f)
-            second.setPageScale(1.1f)
-            assertEquals(0.9f, disk.load().pageScale)
-            assertEquals(0.9f, second.state.value.config.pageScale)
+    fun queuedScaleChangesKeepTheLastSelection() = runTest {
+        val saved = saveWhileBusy {
+            setPageScale(1.1f)
+            setPageScale(1f)
         }
+        assertEquals(1f, saved.pageScale)
+    }
+
+    @Test
+    fun queuedScaleCanReturnToItsOriginalValue() = runTest {
+        val saved = saveWhileBusy {
+            setPageScale(1.1f)
+            setPageScale(0.9f)
+        }
+        assertEquals(0.9f, saved.pageScale)
+    }
+
+    private suspend fun saveWhileBusy(edit: ModuleController.() -> Unit): ModuleConfig {
+        val gate = CompletableDeferred<Unit>()
+        val files = FakeFileStore(
+            mutableMapOf(
+                ModuleInfo.MODULE_PROP_PATH to moduleProp,
+                ModuleInfo.CONFIG_PATH to """{"pageScale":0.9}""",
+            ),
+            writeGate = gate,
+        )
+        val disk = ConfigRepository(files)
+        val toasts = mutableListOf<String>()
+        val controller = coroutineScope {
+            val client = createController(files, disk, toasts = toasts, scope = this)
+            client.load()
+            assertTrue(client.state.value.configReady)
+            client.setNavigationBadgeEnabled(false)
+            client.edit()
+            gate.complete(Unit)
+            client
+        }
+        val saved = disk.load()
+        assertFalse(saved.enableNavigationBadge)
+        assertEquals(saved, controller.state.value.config)
+        assertTrue(toasts.isEmpty(), toasts.toString())
+        return saved
     }
 
     private fun createController(
