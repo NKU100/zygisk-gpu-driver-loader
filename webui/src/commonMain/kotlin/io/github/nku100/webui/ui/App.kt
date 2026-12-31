@@ -126,7 +126,8 @@ fun App(viewModel: AppViewModel) {
             onDelete = { driverId, resetBindings ->
                 container.driversController.deleteDriver(driverId, resetBindings)
             },
-            onRetryList = { container.driversController.refreshDrivers() },
+            onRefresh = { container.driversController.refreshDrivers() },
+            onDismissNotice = container.driversController::dismissNotice,
             onUpdateSortConfig = container.driversController::updateSortConfig,
             onAddRepository = container.driversController::addDriverRepository,
             onAddDefaultRepositories = container.driversController::addDefaultDriverRepositories,

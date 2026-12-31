@@ -17,6 +17,8 @@ import io.github.nku100.webui.platform.awaitNextFrame
 import io.github.nku100.webui.ui.screen.drivers.DriverAppsDraft
 import io.github.nku100.webui.ui.screen.drivers.DriverAppsSaveResult
 import io.github.nku100.webui.ui.screen.drivers.DriverImportUiState
+import io.github.nku100.webui.ui.screen.drivers.DriverListStatus
+import io.github.nku100.webui.ui.screen.drivers.DriverNotice
 import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
 import io.github.nku100.webui.ui.screen.drivers.DriversUiState
@@ -134,7 +136,7 @@ class DriversController internal constructor(
         while (true) {
             val current = _state.value
             if (current.isBusy || current.importDialog != null) return@launch
-            val pending = current.copy(isBusy = true, importDialog = dialog, deleteError = null)
+            val pending = current.copy(isBusy = true, importDialog = dialog, notice = null)
             if (_state.compareAndSet(current, pending)) break
         }
         if (dialog.asset != null) driverDownloadJob = coroutineContext.job
@@ -192,34 +194,26 @@ class DriversController internal constructor(
         if (current.isBusy || current.importDialog != null || (!resetBindings && current.isBound(driverId, moduleController.state.value.config))) {
             return@launch
         }
-        _state.update {
-            it.copy(
-                isBusy = true,
-                deleteError = null,
-                deleteResetCount = 0,
-            )
-        }
+        _state.update { it.copy(isBusy = true, notice = null) }
         try {
-            val outcome = moduleController.mutateConfigExternally(
-                mutation = { deleteInstalled(driverId, resetBindings) },
-                persistedConfig = { it.updatedConfig },
-            )
-            when (val result = outcome.result) {
-                DriverDeleteResult.DELETED -> {
-                    _state.update { it.afterSuccessfulDelete(driverId) }
-                    refreshDriverList()
-                }
-                else -> _state.update {
-                    it.copy(
-                        deleteError = result,
-                        deleteResetCount = outcome.resetPackageNames.size,
-                    )
+            val outcome = try {
+                moduleController.mutateConfigExternally(
+                    mutation = { deleteInstalled(driverId, resetBindings) },
+                    persistedConfig = { it.updatedConfig },
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                DriverDeleteOutcome(DriverDeleteResult.IO_ERROR)
+            }
+            if (outcome.result == DriverDeleteResult.DELETED) {
+                _state.update { it.afterSuccessfulDelete(driverId) }
+                refreshDriverList()
+            } else {
+                _state.update {
+                    it.copy(notice = DriverNotice.DeleteFailed(outcome.result, outcome.resetPackageNames.size))
                 }
             }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            _state.update { it.copy(deleteError = DriverDeleteResult.IO_ERROR) }
         } finally {
             _state.update { it.copy(isBusy = false) }
         }
@@ -284,14 +278,18 @@ class DriversController internal constructor(
         _state.update { it.copy(sourceActionError = null) }
     }
 
+    fun dismissNotice(notice: DriverNotice) {
+        _state.update { if (it.notice === notice) it.copy(notice = null) else it }
+    }
+
     fun refreshDrivers(): Job = scope.launch {
         val current = _state.value
-        if (current.isBusy || !current.canRetryList) return@launch
-        _state.update { it.copy(isBusy = true) }
+        if (current.isBusy || current.listStatus == DriverListStatus.LOADING) return@launch
+        _state.update { it.copy(isBusy = true, isRefreshing = true, notice = null) }
         try {
             refreshDriverList()
         } finally {
-            _state.update { it.copy(isBusy = false) }
+            _state.update { it.copy(isBusy = false, isRefreshing = false) }
         }
     }
 

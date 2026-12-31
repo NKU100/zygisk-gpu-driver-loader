@@ -243,7 +243,6 @@ class DriversUiStateTest {
         assertTrue(afterRefreshFailure.drivers.isEmpty())
         assertFalse(afterRefreshFailure.showEmptyState)
         assertEquals(DriverListStatus.STALE, afterRefreshFailure.listStatus)
-        assertNull(afterRefreshFailure.deleteError)
         assertTrue(afterRefreshFailure.canRetryList)
     }
 }
