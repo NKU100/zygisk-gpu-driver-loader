@@ -113,16 +113,14 @@ androidComponents.onVariants { variant ->
         from(rootProject.layout.projectDirectory.file("README.md"))
         from(rootProject.layout.projectDirectory.file("LICENSE"))
         from(rootProject.layout.projectDirectory.file("THIRD_PARTY_NOTICES.md"))
-        from(rootProject.layout.projectDirectory.dir("LICENSES")) {
-            into("LICENSES")
-        }
-        from(layout.projectDirectory.file("src/main/cpp/external/libadrenotools/LICENSE")) {
-            into("licenses")
-            rename { "libadrenotools.txt" }
-        }
-        from(layout.projectDirectory.file("src/main/cpp/external/libadrenotools/lib/linkernsbypass/LICENSE")) {
-            into("licenses")
-            rename { "linkernsbypass.txt" }
+        into("LICENSES") {
+            from(rootProject.layout.projectDirectory.dir("LICENSES"))
+            from(layout.projectDirectory.file("src/main/cpp/external/libadrenotools/LICENSE")) {
+                rename { "libadrenotools.txt" }
+            }
+            from(layout.projectDirectory.file("src/main/cpp/external/libadrenotools/lib/linkernsbypass/LICENSE")) {
+                rename { "linkernsbypass.txt" }
+            }
         }
         from(layout.projectDirectory.file("template")) {
             exclude("module.prop", "customize.sh", "post-fs-data.sh", "service.sh", "download-driver.sh")
