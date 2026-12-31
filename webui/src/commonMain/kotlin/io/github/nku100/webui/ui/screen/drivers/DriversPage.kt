@@ -21,12 +21,14 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,6 +121,16 @@ fun DriversPage(
     }
     val sortedDrivers = remember(state.drivers, bindingCounts, state.sortConfig) {
         sortDrivers(state.drivers, bindingCounts, state.sortConfig)
+    }
+    val listState = rememberLazyListState()
+    val firstDriverId = sortedDrivers.firstOrNull()?.driverId
+    var previousFirstDriverId by remember { mutableStateOf(firstDriverId) }
+    SideEffect {
+        // At the top, stay aligned with the app bar instead of following the old first driver's key.
+        if (previousFirstDriverId != firstDriverId && !listState.canScrollBackward) {
+            listState.requestScrollToItem(0)
+        }
+        previousFirstDriverId = firstDriverId
     }
 
     LaunchedEffect(isActive) {
@@ -246,6 +258,7 @@ fun DriversPage(
                         .scrollEndHaptic()
                         .overScrollVertical()
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    state = listState,
                     contentPadding = contentPadding,
                     verticalArrangement = if (sortedDrivers.isEmpty()) Arrangement.Center else Arrangement.Top,
                     overscrollEffect = null,
