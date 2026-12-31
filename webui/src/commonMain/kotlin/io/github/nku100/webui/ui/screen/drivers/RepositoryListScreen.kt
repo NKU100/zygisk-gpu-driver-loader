@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,11 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalLocale
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -96,6 +92,7 @@ import io.github.nku100.webui.ui.component.OverlayBackHandler
 import io.github.nku100.webui.ui.component.StatusTag
 import io.github.nku100.webui.ui.component.hideEditableInput
 import io.github.nku100.webui.ui.component.readEditableInputValue
+import io.github.nku100.webui.ui.util.glassListScroll
 import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
 import io.github.nku100.webui.ui.util.rememberGlassTopAppBarBandBrush
 import io.github.nku100.webui.ui.util.topBarDefaultWindowInsetsPadding
@@ -104,7 +101,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
@@ -112,7 +108,6 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
@@ -123,10 +118,11 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.MoreCircle
 import top.yukonga.miuix.kmp.icon.symbol.Unstar
+import top.yukonga.miuix.kmp.layout.DialogDefaults
+import top.yukonga.miuix.kmp.preference.CheckboxLocation
+import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 private enum class Edit { ADD, DEFAULTS, REMOVE }
 
@@ -204,10 +200,7 @@ internal fun RepositoryListScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize()
-                .scrollEndHaptic()
-                .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier),
+                .glassListScroll(backdrop, scrollBehavior),
             contentPadding = padding,
             overscrollEffect = null,
         ) {
@@ -415,11 +408,14 @@ private fun RepositoryEditor(
         Edit.DEFAULTS -> Res.string.repo_list_add_defaults
         Edit.REMOVE -> Res.string.repo_list_remove
     }
+    val margin = DialogDefaults.insideMargin
+    val insetContent = if (mode == Edit.ADD) Modifier else Modifier.padding(horizontal = margin.width)
     OverlayBackHandler(enabled = edit != null, onBack = ::close)
     GlassDialog(
         show = edit != null,
         backdrop = backdrop,
         title = stringResource(title),
+        insideMargin = if (mode == Edit.ADD) margin else margin.copy(width = 0.dp),
         modifier = if (isAndroidPlatform) Modifier else Modifier.padding(bottom = navigationBarBottomPadding()),
         onDismissRequest = ::close,
         onDismissFinished = { if (latest == null) retained = null },
@@ -447,31 +443,25 @@ private fun RepositoryEditor(
                 if (mode == Edit.REMOVE) {
                     Text(
                         stringResource(Res.string.repo_list_remove_notice),
-                        Modifier.padding(bottom = 8.dp), fontSize = 13.sp, color = colorScheme.onSurfaceVariantSummary,
+                        insetContent.padding(bottom = 8.dp), fontSize = 13.sp, color = colorScheme.onSurfaceVariantSummary,
                     )
                 }
                 Column(
                     Modifier.weight(1f, fill = false).heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
                 ) {
                     for (name in options) {
-                        val checked = name in selected
-                        Row(
-                            Modifier.fillMaxWidth().toggleable(checked, enabled = !busy, role = Role.Checkbox) {
+                        CheckboxPreference(
+                            title = name.substringAfter('/'),
+                            summary = name.substringBefore('/'),
+                            insideMargin = PaddingValues(horizontal = 30.dp, vertical = 16.dp),
+                            checkboxLocation = CheckboxLocation.End,
+                            checked = name in selected,
+                            enabled = !busy,
+                            onCheckedChange = {
                                 selected = if (it) selected + name else selected - name
                                 actions.onClearSourceError()
-                            }.heightIn(min = 56.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(name.substringAfter('/'), fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(name.substringBefore('/'), fontSize = 12.sp, color = colorScheme.onSurfaceVariantSummary)
-                            }
-                            Checkbox(
-                                state = if (checked) ToggleableState.On else ToggleableState.Off,
-                                enabled = !busy,
-                                onClick = null,
-                            )
-                        }
+                            },
+                        )
                     }
                 }
             }
@@ -482,9 +472,9 @@ private fun RepositoryEditor(
                 else -> null
             }
             if (message != null) {
-                Text(stringResource(message), Modifier.padding(top = 6.dp), color = colorScheme.error, fontSize = 12.sp)
+                Text(stringResource(message), insetContent.padding(top = 6.dp), color = colorScheme.error, fontSize = 12.sp)
             }
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Row(insetContent.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 GlassDialogButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = ::close) {
                     Text(stringResource(Res.string.cancel))
                 }

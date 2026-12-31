@@ -6,6 +6,33 @@ import kotlin.test.assertNull
 
 class DocumentLinksTest {
     @Test
+    fun driverGuideAndBothNativeLicensesAreOffline() {
+        val guide = DRIVER_GUIDE_PATH
+        val repo = "https://github.com/owner/example"
+        assertEquals(DocumentLink.Local(guide), resolveDocumentLink("README.md", guide))
+        assertEquals(
+            DocumentLink.External("$repo/blob/HEAD/docs/development.md"),
+            resolveDocumentLink(guide, "development.md", repo),
+        )
+        for (file in listOf("libadrenotools.txt", "linkernsbypass.txt")) {
+            val path = "LICENSES/$file"
+            assertEquals(DocumentLink.Local(path), resolveDocumentLink("THIRD_PARTY_NOTICES.md", path))
+        }
+    }
+
+    @Test
+    fun linksToNativeLicenseSourcesOpenLocalCopiesOnlyFromTheNotices() {
+        val revision = "a".repeat(40)
+        val adreno = "https://github.com/NKU100/libadrenotools/blob/$revision/LICENSE"
+        val linker = "https://github.com/bylaws/liblinkernsbypass/blob/$revision/LICENSE"
+        val source = "THIRD_PARTY_NOTICES.md"
+        assertEquals(DocumentLink.Local("LICENSES/libadrenotools.txt"), resolveDocumentLink(source, adreno))
+        assertEquals(DocumentLink.Local("LICENSES/linkernsbypass.txt"), resolveDocumentLink(source, linker))
+        assertEquals(DocumentLink.External(adreno), resolveDocumentLink(DRIVER_GUIDE_PATH, adreno))
+        assertEquals(DocumentLink.External("$linker.md"), resolveDocumentLink(source, "$linker.md"))
+    }
+
+    @Test
     fun resolvesNoticeLinksOnlyToPackagedDocuments() {
         assertEquals(
             DocumentLink.Local("LICENSE"),

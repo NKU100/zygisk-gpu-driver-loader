@@ -32,7 +32,8 @@ data class DriversActions(
     val onOpenDriverApps: (String) -> Unit = {},
     val onOpenZipPicker: () -> Unit = {},
     val onDelete: (String, Boolean) -> Unit = { _, _ -> },
-    val onRetryList: () -> Unit = {},
+    val onRefresh: () -> Unit = {},
+    val onDismissNotice: (DriverNotice) -> Unit = {},
     val onUpdateSortConfig: (DriverSortConfig) -> Unit = {},
     val onAddRepository: suspend (String) -> Boolean = { false },
     val onAddDefaultRepositories: suspend (List<String>) -> Boolean = { false },
@@ -56,19 +57,30 @@ data class DriverImportUiState(
         asset != null && progress.phase == DriverImportPhase.DOWNLOADING && !isFinished
 }
 
+// Identical failures from different attempts must have distinct lifetimes.
+sealed interface DriverNotice {
+    class RefreshFailed : DriverNotice
+    class DeleteFailed(val result: DriverDeleteResult, val resetCount: Int) : DriverNotice
+}
+
 @Immutable
 data class DriversUiState(
     val drivers: List<DriverInfo> = emptyList(),
     val sortConfig: DriverSortConfig = DriverSortConfig(),
     val isBusy: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val notice: DriverNotice? = null,
     val listStatus: DriverListStatus = DriverListStatus.LOADING,
     val importDialog: DriverImportUiState? = null,
-    val deleteError: DriverDeleteResult? = null,
-    val deleteResetCount: Int = 0,
     val repositories: List<String> = DriverSources.defaults,
     val sourceActionError: DriverSourceActionError? = null,
 ) {
     val showEmptyState: Boolean get() = listStatus == DriverListStatus.FRESH && drivers.isEmpty()
+    val installedDriverCount: Int?
+        get() = when (listStatus) {
+            DriverListStatus.FRESH, DriverListStatus.REFRESHING -> drivers.size
+            else -> null
+        }
     val canRetryList: Boolean get() = listStatus == DriverListStatus.UNAVAILABLE || listStatus == DriverListStatus.STALE
 
     fun isBound(driverId: String, config: ModuleConfig): Boolean =
@@ -78,11 +90,12 @@ data class DriversUiState(
         copy(importDialog = importDialog?.copy(error = error, driver = null))
 
     fun withVerifiedList(installed: List<DriverInfo>): DriversUiState =
-        copy(drivers = installed, listStatus = DriverListStatus.FRESH)
+        copy(drivers = installed, listStatus = DriverListStatus.FRESH, notice = notice as? DriverNotice.DeleteFailed)
 
     fun afterListFailure(): DriversUiState = copy(
         listStatus = if (listStatus == DriverListStatus.LOADING || listStatus == DriverListStatus.UNAVAILABLE)
             DriverListStatus.UNAVAILABLE else DriverListStatus.STALE,
+        notice = if (drivers.isNotEmpty()) DriverNotice.RefreshFailed() else null,
     )
 
     fun afterSuccessfulImport(driver: DriverInfo): DriversUiState = copy(
@@ -94,8 +107,6 @@ data class DriversUiState(
     fun afterSuccessfulDelete(driverId: String): DriversUiState = copy(
         drivers = drivers.filterNot { it.driverId == driverId },
         listStatus = DriverListStatus.REFRESHING,
-        deleteError = null,
-        deleteResetCount = 0,
     )
 }
 

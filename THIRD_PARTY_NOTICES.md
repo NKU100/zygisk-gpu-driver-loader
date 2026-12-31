@@ -25,6 +25,13 @@ layout. The animated background uses the Miuix example adapted by KernelSU.
 
 ### Native module
 
+- [libadrenotools](https://github.com/NKU100/libadrenotools), based on
+  [AdrenoTools](https://github.com/bylaws/libadrenotools) ·
+  [BSD-2-Clause](https://github.com/NKU100/libadrenotools/blob/e126e5b746043a013d5a377578288730c4e3aa86/LICENSE).
+  Loads custom Vulkan drivers. Copyright © 2021 Billy Laws.
+- [liblinkernsbypass](https://github.com/bylaws/liblinkernsbypass) ·
+  [BSD-2-Clause](https://github.com/bylaws/liblinkernsbypass/blob/aa3975893d83ef1bc84c321ec60c65fbf1287887/LICENSE).
+  Provides linker namespace support for libadrenotools. Copyright © 2021 Billy Laws.
 - [Zygisk sample and API](https://github.com/topjohnwu/zygisk-module-sample)
   · [0BSD](LICENSES/0BSD.txt). The upstream API, sample entry point and NDK
   makefiles retain the notice of John “topjohnwu” Wu, © 2022–2023.
@@ -34,6 +41,8 @@ layout. The animated background uses the Miuix example adapted by KernelSU.
   · [Apache-2.0](LICENSES/Apache-2.0.txt) with the
   [LLVM exception](LICENSES/LLVM-exception.txt). The native module links
   this C++ runtime statically.
+
+Drivers imported by users are distributed separately under their respective terms.
 
 ### User interface
 

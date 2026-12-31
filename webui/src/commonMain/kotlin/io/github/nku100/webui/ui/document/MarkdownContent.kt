@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
@@ -108,7 +109,7 @@ private val BodyStyle = TextStyle(fontSize = 15.sp, lineHeight = 23.sp)
 private val SummaryStyle = BodyStyle.copy(
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
 )
-private val BlockSpacing = 12.dp
+internal val MarkdownBlockSpacing = 12.dp
 
 @Composable
 internal fun MarkdownContent(
@@ -142,25 +143,19 @@ internal fun MarkdownContent(
         SelectionContainer {
             Column(
                 modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(BlockSpacing),
+                verticalArrangement = Arrangement.spacedBy(MarkdownBlockSpacing),
             ) {
                 blocks.forEachIndexed { index, block ->
                     val state = states[index]
                     if (block is OfflineDocumentBlock.Details) {
-                        SectionRow(
-                            block.summary.ifBlank { stringResource(Res.string.document_details) },
+                        MarkdownSectionRow(
+                            documentSummary(block.summary.ifBlank { stringResource(Res.string.document_details) }),
                             open = state != null,
                         ) {
                             expanded = if (state == null) expanded + index else expanded - index
                         }
                         if (state != null) {
-                            val lineColor = colorScheme.onSurface.copy(alpha = .13f)
-                            Column(
-                                Modifier.fillMaxWidth().drawBehind {
-                                    val x = 6.dp.toPx()
-                                    drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
-                                }.padding(start = 22.dp),
-                            ) { MarkdownBlock(block.body, state, restoring) }
+                            MarkdownSectionBody { MarkdownBlock(block.body, state, restoring) }
                         }
                     } else if (block is OfflineDocumentBlock.Markdown) {
                         MarkdownBlock(block.text, checkNotNull(state), restoring)
@@ -172,7 +167,12 @@ internal fun MarkdownContent(
 }
 
 @Composable
-private fun MarkdownBlock(text: String, markdownState: MarkdownState, restoring: Boolean) {
+internal fun MarkdownBlock(
+    text: String,
+    markdownState: MarkdownState,
+    restoring: Boolean = false,
+    fallback: (String) -> String = { it },
+) {
     val c = colorScheme
     val body = BodyStyle.copy(color = c.onSurface)
     fun heading(size: Int) = body.copy(fontSize = size.sp, lineHeight = (size * 1.25f).sp, fontWeight = FontWeight.SemiBold)
@@ -264,7 +264,7 @@ private fun MarkdownBlock(text: String, markdownState: MarkdownState, restoring:
                 }
             }
         }
-        MarkdownBlocks(state.content, nodes.take(visibleLimit), spacing = BlockSpacing, modifier = modifier)
+        MarkdownBlocks(state.content, nodes.take(visibleLimit), spacing = MarkdownBlockSpacing, modifier = modifier)
     }
 
     Markdown(
@@ -283,7 +283,7 @@ private fun MarkdownBlock(text: String, markdownState: MarkdownState, restoring:
         annotator = imageAltAnnotator,
         imageTransformer = NoOpImageTransformerImpl(),
         loading = { Text("…", modifier = it) },
-        error = { Text(text, modifier = it, color = c.onSurface) },
+        error = { Text(fallback(text), modifier = it, color = c.onSurface) },
         success = { state, _, modifier -> RenderMarkdown(state, modifier) },
     )
 }
@@ -321,10 +321,9 @@ private fun TableRow(content: String, row: ASTNode, style: TextStyle) {
 }
 
 @Composable
-private fun SectionRow(summary: String, open: Boolean, onClick: () -> Unit) {
+private fun documentSummary(summary: String): AnnotatedString {
     val c = colorScheme
-    val angle by animateFloatAsState(if (open) 90f else 0f, tween(170))
-    val label = buildAnnotatedString {
+    return buildAnnotatedString {
         val emphasis = Regex("\\*\\*(.+?)\\*\\*").find(summary)
         val title = SpanStyle(color = c.onSurface, fontWeight = FontWeight.SemiBold)
         if (emphasis != null) {
@@ -337,6 +336,23 @@ private fun SectionRow(summary: String, open: Boolean, onClick: () -> Unit) {
             append(summary.removePrefix(first))
         }
     }
+}
+
+@Composable
+internal fun MarkdownSectionBody(content: @Composable () -> Unit) {
+    val lineColor = colorScheme.onSurface.copy(alpha = .13f)
+    Column(
+        Modifier.fillMaxWidth().drawBehind {
+            val x = 6.dp.toPx()
+            drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
+        }.padding(start = 22.dp),
+    ) { content() }
+}
+
+@Composable
+internal fun MarkdownSectionRow(label: AnnotatedString, open: Boolean, onClick: () -> Unit) {
+    val c = colorScheme
+    val angle by animateFloatAsState(if (open) 90f else 0f, tween(170))
     val firstLineHeight = with(LocalDensity.current) { SummaryStyle.lineHeight.toDp() }
     // Keep Compose's minimum touch target from extending into the paragraph gap or the expanded text.
     val parent = LocalViewConfiguration.current

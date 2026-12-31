@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PauseCircleOutline
@@ -56,7 +58,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.BookCourseSchedule
+import top.yukonga.miuix.kmp.icon.symbol.Feedback2
 import top.yukonga.miuix.kmp.icon.symbol.PhoneBackupRestore
+import top.yukonga.miuix.kmp.icon.symbol.Processor
 import top.yukonga.miuix.kmp.icon.symbol.Tags
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
@@ -71,6 +75,7 @@ fun HomePage(
     moduleState: ModuleState,
     deviceInfo: DeviceInfo,
     onRefresh: () -> Unit,
+    onOpenGuide: () -> Unit,
     bottomPadding: Dp,
     enableBlur: Boolean,
 ) {
@@ -108,7 +113,7 @@ fun HomePage(
                 ) {
                     StatusCard(moduleState, onRefresh)
                     DeviceCard(deviceInfo)
-                    ProjectLinks()
+                    ProjectLinks(onOpenGuide)
                 }
                 Spacer(Modifier.height(bottomPadding))
             }
@@ -222,7 +227,10 @@ private fun DeviceCard(device: DeviceInfo) {
         device.api != null -> "API ${device.api}"
         else -> ""
     }
-    if (device.model.isBlank() && androidVersion.isBlank()) return
+    val gpu = device.gpu
+    if (device.model.isBlank() && androidVersion.isBlank() &&
+        gpu.model == null && gpu.driverVersion == null && gpu.apiVersion == null
+    ) return
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -238,6 +246,27 @@ private fun DeviceCard(device: DeviceInfo) {
                     MiuixIcons.Symbol.Tags.toImageVector(weight = SymbolWeights.Medium),
                     stringResource(Res.string.android_version),
                     androidVersion,
+                )
+            }
+            gpu.model?.let {
+                DeviceRow(
+                    MiuixIcons.Symbol.Processor.toImageVector(weight = SymbolWeights.Medium),
+                    stringResource(Res.string.gpu_model),
+                    it,
+                )
+            }
+            gpu.driverVersion?.let {
+                DeviceRow(
+                    Icons.Outlined.Layers,
+                    stringResource(Res.string.system_vulkan_driver_version),
+                    it,
+                )
+            }
+            gpu.apiVersion?.let {
+                DeviceRow(
+                    Icons.Outlined.SportsEsports,
+                    stringResource(Res.string.vulkan_api_version),
+                    it,
                 )
             }
         }
@@ -271,12 +300,12 @@ private fun DeviceRow(icon: ImageVector, title: String, value: String) {
 }
 
 @Composable
-private fun ProjectLinks() {
-    val repo = projectUrl(ModuleInfo.MODULE_REPO) ?: return
+private fun ProjectLinks(onOpenGuide: () -> Unit) {
+    val repo = projectUrl(ModuleInfo.MODULE_REPO)
     Card(modifier = Modifier.fillMaxWidth()) {
         ArrowPreference(
-            title = stringResource(Res.string.project_intro),
-            summary = stringResource(Res.string.project_intro_summary),
+            title = stringResource(Res.string.driver_guide),
+            summary = stringResource(Res.string.driver_guide_summary),
             startAction = {
                 Icon(
                     imageVector = MiuixIcons.Symbol.BookCourseSchedule.toImageVector(weight = SymbolWeights.Medium),
@@ -285,7 +314,22 @@ private fun ProjectLinks() {
                     tint = colorScheme.onBackground,
                 )
             },
-            onClick = { openUrl("$repo#readme") },
+            onClick = onOpenGuide,
         )
+        if (repo != null) {
+            ArrowPreference(
+                title = stringResource(Res.string.project_issues),
+                summary = stringResource(Res.string.project_issues_summary),
+                startAction = {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Feedback2.toImageVector(weight = SymbolWeights.Medium),
+                        contentDescription = null,
+                        modifier = Modifier.padding(end = 6.dp),
+                        tint = colorScheme.onBackground,
+                    )
+                },
+                onClick = { openUrl("$repo/issues") },
+            )
+        }
     }
 }

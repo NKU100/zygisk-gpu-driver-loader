@@ -602,7 +602,9 @@ private class InMemoryRootShell {
                 }
                 ok(results.joinToString("!"))
             }
-            command.startsWith("if test -f ") -> ok(if (args.all { it in files }) "present" else "missing")
+            command.startsWith("root='$root'\n") -> ok(args.drop(1).chunked(2).joinToString("") { (id, library) ->
+                if ("$root/$id/meta.json" in files && "$root/$id/$library" in files) "1" else "0"
+            })
             command.startsWith("test -f ") && " && mv " in command ->
                 if (args[0] in files) move(args[1], args[2]) else failed()
             command.startsWith("test -f ") -> if (args.all { it in files }) ok() else failed()

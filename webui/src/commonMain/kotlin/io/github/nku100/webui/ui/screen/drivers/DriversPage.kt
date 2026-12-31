@@ -6,16 +6,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -72,9 +71,15 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SnackbarDuration
+import top.yukonga.miuix.kmp.basic.SnackbarHost
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
+import top.yukonga.miuix.kmp.basic.SnackbarResult
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
+import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
@@ -180,124 +185,87 @@ fun DriversPage(
                     },
                 )
             },
-            contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
-                .only(WindowInsetsSides.Horizontal),
-        ) { innerPadding ->
-            LazyColumn(
-                modifier = Modifier.fillMaxHeight()
-                    .scrollEndHaptic()
-                    .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    .then(blurBackdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier),
-                contentPadding = innerPadding,
-                overscrollEffect = null,
-            ) {
-                item { Spacer(Modifier.height(6.dp)) }
-                if (state.isBusy && state.importDialog == null && state.listStatus != DriverListStatus.LOADING) {
-                    item { DriverStatusText(stringResource(Res.string.driver_working)) }
-                }
-                if (state.canRetryList) {
-                    item {
-                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)) {
-                            Text(
-                                if (state.listStatus == DriverListStatus.UNAVAILABLE) {
-                                    stringResource(Res.string.driver_list_error)
-                                } else {
-                                    stringResource(Res.string.driver_list_stale)
-                                },
-                                color = colorScheme.error,
-                            )
-                            DriverTextActionButton(
-                                text = stringResource(Res.string.retry_driver_list),
-                                enabled = !state.isBusy,
-                                onClick = actions.onRetryList,
-                            )
-                        }
-                    }
-                }
-                state.deleteError?.let { error ->
-                    item {
-                        DriverStatusText(
-                            deleteErrorText(error, state.deleteResetCount),
-                            isError = true,
+            floatingActionButton = {
+                if (isActive) {
+                    GlassFloatingActionButton(
+                        backdrop = blurBackdrop,
+                        modifier = Modifier
+                            .padding(end = 8.dp, bottom = bottomPadding + 4.dp)
+                            .alpha(if (state.isBusy) 0.55f else 1f),
+                        onClick = { if (!state.isBusy) actions.onOpenZipPicker() },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(Res.string.import_driver_zip),
+                            modifier = Modifier.size(28.dp),
+                            tint = colorScheme.onPrimary,
                         )
                     }
                 }
-
-                when {
-                    state.listStatus == DriverListStatus.LOADING && state.drivers.isEmpty() -> {
-                        item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 260.dp)
-                                    .padding(horizontal = 32.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                InfiniteProgressIndicator()
-                            }
-                        }
+            },
+            snackbarHost = {
+                if (isActive) {
+                    DriverSnackbarHost(
+                        notice = state.notice?.takeIf {
+                            !state.isBusy && pendingDelete == null && state.importDialog == null
+                        },
+                        actions = actions,
+                    )
+                }
+            },
+            contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
+                .only(WindowInsetsSides.Horizontal),
+        ) { innerPadding ->
+            val layoutDirection = LocalLayoutDirection.current
+            val contentPadding = PaddingValues(
+                top = innerPadding.calculateTopPadding() + 6.dp,
+                bottom = bottomPadding + 88.dp,
+            )
+            PullToRefresh(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(blurBackdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier)
+                    .padding(
+                        start = innerPadding.calculateStartPadding(layoutDirection),
+                        end = innerPadding.calculateEndPadding(layoutDirection),
+                    ),
+                isRefreshing = state.isRefreshing,
+                pullToRefreshState = rememberPullToRefreshState(),
+                onRefresh = actions.onRefresh,
+                refreshTexts = listOf(
+                    stringResource(Res.string.pull_to_refresh),
+                    stringResource(Res.string.release_to_refresh),
+                    stringResource(Res.string.refreshing),
+                    stringResource(Res.string.done),
+                ),
+                contentPadding = contentPadding,
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .scrollEndHaptic()
+                        .overScrollVertical()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    contentPadding = contentPadding,
+                    verticalArrangement = if (sortedDrivers.isEmpty()) Arrangement.Center else Arrangement.Top,
+                    overscrollEffect = null,
+                ) {
+                    if (sortedDrivers.isEmpty()) {
+                        item { DriverListPlaceholder(state, actions.onRefresh) }
                     }
-                    state.showEmptyState -> {
-                        item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 240.dp)
-                                    .padding(horizontal = 32.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = stringResource(Res.string.no_drivers),
-                                        color = colorScheme.onSurfaceVariantSummary,
-                                        fontSize = 16.sp,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = stringResource(Res.string.import_driver_summary),
-                                        color = colorScheme.onSurfaceVariantSummary,
-                                        fontSize = 13.sp,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    else -> {
-                        items(items = sortedDrivers, key = { it.driverId }) { driver ->
-                            DriverListItem(
-                                driver = driver,
-                                appCounts = bindingCounts[driver.driverId] ?: DriverAppCounts(),
-                                onClickBind = { actions.onOpenDriverApps(driver.driverId) },
-                                onClickUninstall = { confirmDeleteId = driver.driverId },
-                            )
-                        }
+                    items(items = sortedDrivers, key = { it.driverId }) { driver ->
+                        DriverListItem(
+                            driver = driver,
+                            appCounts = bindingCounts[driver.driverId] ?: DriverAppCounts(),
+                            onClickBind = { actions.onOpenDriverApps(driver.driverId) },
+                            onClickUninstall = { confirmDeleteId = driver.driverId },
+                        )
                     }
                 }
-                item { Spacer(Modifier.height(bottomPadding + 88.dp)) }
             }
         }
 
         if (isActive) {
-            GlassFloatingActionButton(
-                backdrop = blurBackdrop,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = bottomPadding + 16.dp)
-                    .alpha(if (state.isBusy) 0.55f else 1f),
-                onClick = { if (!state.isBusy) actions.onOpenZipPicker() },
-                content = {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = stringResource(Res.string.import_driver_zip),
-                        modifier = Modifier.size(28.dp),
-                        tint = colorScheme.onPrimary,
-                    )
-                },
-            )
-
             DriverDeleteDialog(
                 driver = pendingDelete,
                 backdrop = blurBackdrop,
@@ -318,15 +286,65 @@ fun DriversPage(
 }
 
 @Composable
-internal fun DriverStatusText(
-    text: String,
-    isError: Boolean = false,
-) {
-    Text(
-        text = text,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
-        color = if (isError) colorScheme.error else colorScheme.onSurfaceVariantSummary,
-    )
+private fun DriverListPlaceholder(state: DriversUiState, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        when {
+            state.listStatus == DriverListStatus.LOADING -> InfiniteProgressIndicator()
+            state.canRetryList -> {
+                Text(
+                    text = stringResource(Res.string.driver_list_error),
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    color = colorScheme.onSurfaceVariantSummary,
+                    textAlign = TextAlign.Center,
+                )
+                DriverTextActionButton(
+                    text = stringResource(Res.string.retry_driver_list),
+                    enabled = !state.isBusy,
+                    onClick = onRetry,
+                )
+            }
+            state.showEmptyState -> CatalogEmptyState(
+                stringResource(Res.string.no_drivers),
+                stringResource(Res.string.import_driver_summary),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DriverSnackbarHost(notice: DriverNotice?, actions: DriversActions) {
+    val host = remember { SnackbarHostState() }
+    val message = when (notice) {
+        null -> null
+        is DriverNotice.RefreshFailed -> stringResource(Res.string.driver_list_stale)
+        is DriverNotice.DeleteFailed -> when {
+            notice.resetCount == 1 -> stringResource(Res.string.driver_delete_error_after_reset_one)
+            notice.resetCount > 1 -> stringResource(Res.string.driver_delete_error_after_reset_many, notice.resetCount)
+            notice.result == DriverDeleteResult.BOUND -> stringResource(Res.string.driver_bound_cannot_delete)
+            notice.result == DriverDeleteResult.NOT_FOUND -> stringResource(Res.string.driver_not_found)
+            else -> stringResource(Res.string.driver_delete_error)
+        }
+    }
+    val retry = if (notice is DriverNotice.RefreshFailed) stringResource(Res.string.driver_apps_retry) else null
+    LaunchedEffect(notice) {
+        host.newestSnackbarData()?.dismiss()
+        if (notice == null || message == null) return@LaunchedEffect
+        try {
+            val result = host.showSnackbar(
+                message = message,
+                actionLabel = retry,
+                duration = if (retry != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) actions.onRefresh()
+        } finally {
+            actions.onDismissNotice(notice)
+        }
+    }
+    SnackbarHost(state = host)
 }
 
 @Composable
@@ -611,15 +629,4 @@ internal fun importErrorText(error: DriverArchiveError): String = when (error) {
     DriverArchiveError.LIBRARY_NOT_FOUND -> stringResource(Res.string.driver_library_not_found)
     DriverArchiveError.LIBRARY_NAME_MISMATCH -> stringResource(Res.string.driver_library_name_mismatch)
     DriverArchiveError.UNSUPPORTED_ABI -> stringResource(Res.string.driver_unsupported_abi)
-}
-
-@Composable
-private fun deleteErrorText(error: DriverDeleteResult, resetCount: Int): String = if (resetCount > 0) {
-    if (resetCount == 1) stringResource(Res.string.driver_delete_error_after_reset_one)
-    else stringResource(Res.string.driver_delete_error_after_reset_many, resetCount)
-} else when (error) {
-    DriverDeleteResult.BOUND -> stringResource(Res.string.driver_bound_cannot_delete)
-    DriverDeleteResult.NOT_FOUND -> stringResource(Res.string.driver_not_found)
-    DriverDeleteResult.INVALID_ID, DriverDeleteResult.IO_ERROR -> stringResource(Res.string.driver_delete_error)
-    DriverDeleteResult.DELETED -> ""
 }

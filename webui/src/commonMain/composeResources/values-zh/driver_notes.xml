@@ -2,10 +2,4 @@
     <string name="driver_notes_title">更新说明</string>
     <string name="driver_notes_open_release">在 GitHub 打开发行版</string>
     <string name="driver_notes_empty">暂无更新说明</string>
-    <string name="driver_notes_details">详细内容</string>
-    <string name="driver_notes_alert_note">注意</string>
-    <string name="driver_notes_alert_tip">提示</string>
-    <string name="driver_notes_alert_important">重要</string>
-    <string name="driver_notes_alert_warning">警告</string>
-    <string name="driver_notes_alert_caution">小心</string>
 </resources>

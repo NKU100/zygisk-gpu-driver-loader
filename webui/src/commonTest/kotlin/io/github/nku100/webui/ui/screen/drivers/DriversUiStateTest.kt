@@ -18,6 +18,25 @@ class DriversUiStateTest {
     private val installed = DriverInfo("driver-a", "Driver A", "libvulkan.so", "arm64-v8a")
 
     @Test
+    fun badgeTracksOnlyInstalledDriversAndHidesUnreliableCounts() {
+        val loading = DriversUiState(importDialog = dialog)
+        assertNull(loading.installedDriverCount)
+        assertNull(loading.afterListFailure().installedDriverCount)
+        val fresh = loading.withVerifiedList(emptyList())
+        assertEquals(0, fresh.installedDriverCount)
+        val first = fresh.afterSuccessfulImport(installed)
+        assertEquals(1, first.installedDriverCount)
+        assertEquals(1, first.afterSuccessfulImport(installed).installedDriverCount)
+        assertEquals(1, first.afterImportFailure(DriverArchiveError.CANCELLED).installedDriverCount)
+        val second = first.afterSuccessfulImport(installed.copy(driverId = "driver-b"))
+        assertEquals(2, second.installedDriverCount)
+        assertNull(second.afterListFailure().installedDriverCount)
+        val deleted = second.afterSuccessfulDelete("driver-b")
+        assertEquals(1, deleted.installedDriverCount)
+        assertEquals(0, deleted.afterSuccessfulDelete("driver-a").installedDriverCount)
+    }
+
+    @Test
     fun bindingChangesOnlyTheSelectedPackageDriver() {
         val original = ModuleConfig(
             targetPackages = listOf("app.one"),
@@ -224,7 +243,6 @@ class DriversUiStateTest {
         assertTrue(afterRefreshFailure.drivers.isEmpty())
         assertFalse(afterRefreshFailure.showEmptyState)
         assertEquals(DriverListStatus.STALE, afterRefreshFailure.listStatus)
-        assertNull(afterRefreshFailure.deleteError)
         assertTrue(afterRefreshFailure.canRetryList)
     }
 }

@@ -13,10 +13,15 @@
     <string name="module_version">Version: %1$s</string>
     <string name="config_path">Config Path</string>
     <string name="source_code">Source Code</string>
-    <string name="project_intro">Project overview</string>
-    <string name="project_intro_summary">Explore module features and usage</string>
+    <string name="driver_guide">User guide</string>
+    <string name="driver_guide_summary">Learn how to import and configure compatible drivers</string>
+    <string name="project_issues">Report an issue</string>
+    <string name="project_issues_summary">View known issues or send feedback</string>
     <string name="device_model">Device model</string>
     <string name="android_version">Android version</string>
+    <string name="gpu_model">GPU model</string>
+    <string name="system_vulkan_driver_version">System Vulkan driver version</string>
+    <string name="vulkan_api_version">Vulkan API version</string>
 
     <!-- AppsPage -->
     <string name="search_apps">Search apps…</string>
@@ -77,7 +82,6 @@
     <string name="import_driver_zip">Import driver ZIP</string>
     <string name="import_driver_summary">Select a local AdrenoTools ZIP</string>
     <string name="driver_apps_retry">Retry</string>
-    <string name="driver_working">Working…</string>
     <string name="driver_import_dialog_title">Import driver</string>
     <string name="driver_import_phase_reading">Reading file</string>
     <string name="driver_import_phase_downloading">Downloading</string>
@@ -87,7 +91,7 @@
     <string name="driver_import_failed">Import failed</string>
     <string name="no_drivers">No drivers imported yet</string>
     <string name="driver_list_error">Could not load drivers</string>
-    <string name="driver_list_stale">Driver changes were saved, but the list could not be refreshed. It may be out of date.</string>
+    <string name="driver_list_stale">Could not refresh drivers</string>
     <string name="retry_driver_list">Retry loading drivers</string>
     <string name="driver_storage_error">Could not read the ZIP or save the driver</string>
     <string name="driver_unsupported_abi">This driver does not support arm64-v8a</string>
@@ -104,8 +108,8 @@
     <string name="driver_library_name_mismatch">The library name does not match meta.json.</string>
     <string name="driver_invalid_zip">Invalid driver ZIP or metadata</string>
     <string name="driver_bound_cannot_delete">Driver is still selected by an app and was not deleted.</string>
-    <string name="driver_delete_error_after_reset_one">The app was switched to the system driver, but driver deletion did not complete. Refresh the list and try again.</string>
-    <string name="driver_delete_error_after_reset_many">%1$d apps were switched to the system driver, but driver deletion did not complete. Refresh the list and try again.</string>
+    <string name="driver_delete_error_after_reset_one">Uninstall incomplete. 1 app switched to the system driver.</string>
+    <string name="driver_delete_error_after_reset_many">Uninstall incomplete. %1$d apps switched to the system driver.</string>
     <string name="driver_not_found">Driver no longer exists</string>
     <string name="driver_delete_error">Could not delete driver</string>
     <string name="driver_uninstall">Uninstall</string>
@@ -193,7 +197,7 @@
     <string name="page_scale">Page scale</string>
     <string name="page_scale_summary">Adjust text and layout size</string>
     <string name="navigation_badge">Navigation badge</string>
-    <string name="navigation_badge_summary">Show selected target app count on the Apps tab</string>
+    <string name="navigation_badge_summary">Show counts of enabled apps and imported drivers</string>
 
     <!-- Host support -->
     <string name="unsupported_host_title">KernelSU update required</string>

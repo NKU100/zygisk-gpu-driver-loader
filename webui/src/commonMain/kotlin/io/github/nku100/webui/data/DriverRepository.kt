@@ -55,6 +55,8 @@ object DriverRepository {
     private val idPattern = Regex("[0-9a-f]{64}:arm64-v8a:[0-9a-f]+")
     private val libraryPattern = Regex("[^/\\\\\u0000]+")
     private const val FILE_CHECK_BATCH_SIZE = 8
+    private const val LIST_BATCH_SIZE = 64
+    private const val LIST_COMMAND_MAX_BYTES = 16 * 1024
 
     internal suspend fun importDriverZip(
         path: String,
@@ -406,17 +408,52 @@ object DriverRepository {
         }
     }
 
-    internal suspend fun listStored(execute: RootCommand = PlatformBridge::exec): List<DriverInfo> = readIndex(execute).filter { record ->
-        if (!isSafeRecord(record)) return@filter false
-        val dir = "$root/${record.driverId}"
-        val files = "test -f ${quote("$dir/meta.json")} && test -f ${quote("$dir/${record.libraryName}")}"
-        // A failed su call can have the same exit status as a missing file.
-        when (checked("if $files; then printf present; else printf missing; fi", execute).stdout.trim()) {
-            "present" -> true
-            "missing" -> false
-            else -> throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
+    internal suspend fun listStored(execute: RootCommand = PlatformBridge::exec): List<DriverInfo> {
+        // Android's printf can be an external program. Accumulate one bit per record and emit once.
+        val header = $$"""
+            root=$${quote(root)}
+            bits=
+            check_driver() {
+                if test -f "$root/$1/meta.json" && test -f "$root/$1/$2"; then
+                    bits=${bits}1
+                else
+                    bits=${bits}0
+                fi
+            }
+        """.trimIndent() + "\n"
+        val output = "echo \"\$bits\""
+        val budget = LIST_COMMAND_MAX_BYTES - (header + output).encodeToByteArray().size
+        val installed = mutableListOf<DriverInfo>()
+        val batch = mutableListOf<DriverRecord>()
+        val checks = StringBuilder()
+        var remaining = budget
+
+        suspend fun flushBatch() {
+            if (batch.isEmpty()) return
+            val bits = checked("$header$checks$output", execute).stdout.removeSuffix("\n")
+            // An incomplete reply must fail the refresh, never hide installed drivers.
+            if (bits.length != batch.size || bits.any { it != '0' && it != '1' }) {
+                throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
+            }
+            batch.forEachIndexed { i, record -> if (bits[i] == '1') installed += record.info() }
+            batch.clear()
+            checks.clear()
+            remaining = budget
         }
-    }.map { it.info() }
+
+        for (record in readIndex(execute)) {
+            if (!isSafeRecord(record)) continue
+            val line = "check_driver ${quote(record.driverId)} ${quote(record.libraryName)}\n"
+            val bytes = line.encodeToByteArray().size
+            if (bytes > budget) throw DriverStoreException(DriverArchiveError.STORAGE_ERROR)
+            if (batch.size == LIST_BATCH_SIZE || bytes > remaining) flushBatch()
+            batch += record
+            checks.append(line)
+            remaining -= bytes
+        }
+        flushBatch()
+        return installed
+    }
 
     internal suspend fun deleteStored(
         driverId: String,

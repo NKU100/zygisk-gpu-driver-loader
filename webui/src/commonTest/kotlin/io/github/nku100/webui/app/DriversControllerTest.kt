@@ -20,6 +20,7 @@ import io.github.nku100.webui.platform.PackageInfo
 import io.github.nku100.webui.ui.screen.drivers.DriverAppsDraft
 import io.github.nku100.webui.ui.screen.drivers.DriverAppsSaveResult
 import io.github.nku100.webui.ui.screen.drivers.DriverListStatus
+import io.github.nku100.webui.ui.screen.drivers.DriverNotice
 import io.github.nku100.webui.ui.screen.drivers.DriverSortConfig
 import io.github.nku100.webui.ui.screen.drivers.DriverSortType
 import io.github.nku100.webui.ui.screen.drivers.DriverSourceActionError
@@ -34,6 +35,7 @@ import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -823,6 +825,175 @@ class DriversControllerTest {
         assertEquals(before + 3, files.writes)
         assertEquals(saved.copy(driverRepositories = listOf(defaults[1], defaults[3])), config.load())
         assertEquals(listOf(installed), controller.state.value.drivers)
+    }
+
+    @Test
+    fun pullRefreshesHealthyListWithoutStartingConcurrentReads() = runTest {
+        val files = FakeFileStore()
+        val update = CompletableDeferred<List<DriverInfo>>()
+        var reads = 0
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            listInstalled = { if (++reads == 1) listOf(installed) else update.await() },
+        )
+        controller.load()
+        yield()
+        val refresh = controller.refreshDrivers()
+        yield()
+        val duplicate = controller.refreshDrivers()
+        yield()
+        assertTrue(controller.state.value.isRefreshing)
+        assertEquals(listOf(installed), controller.state.value.drivers)
+        update.complete(emptyList())
+        refresh.join()
+        duplicate.join()
+        assertEquals(2, reads)
+        assertTrue(controller.state.value.showEmptyState)
+        assertFalse(controller.state.value.isRefreshing)
+        controller.refreshDrivers().join()
+        assertEquals(3, reads)
+        assertFalse(controller.state.value.isBusy)
+    }
+
+    @Test
+    fun refreshFailuresKeepCardsAndOnlyTheLatestRetryNotice() = runTest {
+        val files = FakeFileStore()
+        var fail = false
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            listInstalled = { if (fail) error("read failed") else listOf(installed) },
+        )
+        controller.load()
+        yield()
+        fail = true
+        controller.refreshDrivers().join()
+        val first = assertIs<DriverNotice.RefreshFailed>(controller.state.value.notice)
+        controller.refreshDrivers().join()
+        val second = assertIs<DriverNotice.RefreshFailed>(controller.state.value.notice)
+        controller.dismissNotice(first)
+        assertEquals(second, controller.state.value.notice)
+        assertEquals(listOf(installed), controller.state.value.drivers)
+        assertFalse(controller.state.value.isRefreshing)
+
+        fail = false
+        controller.refreshDrivers().join()
+        assertNull(controller.state.value.notice)
+        assertEquals(DriverListStatus.FRESH, controller.state.value.listStatus)
+    }
+
+    @Test
+    fun initialReadFailureHasOnlyInlineRetryAndCancelledPullCanBeRetried() = runTest {
+        val files = FakeFileStore()
+        var reads = 0
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            listInstalled = {
+                when (++reads) {
+                    1 -> error("unavailable")
+                    2 -> awaitCancellation()
+                    else -> listOf(installed)
+                }
+            },
+        )
+        controller.load()
+        yield()
+        assertTrue(controller.state.value.canRetryList)
+        assertNull(controller.state.value.notice)
+        val pull = controller.refreshDrivers()
+        yield()
+        pull.cancel()
+        pull.join()
+        assertFalse(controller.state.value.isRefreshing)
+        assertFalse(controller.state.value.isBusy)
+        assertNull(controller.state.value.notice)
+        controller.refreshDrivers().join()
+        assertEquals(listOf(installed), controller.state.value.drivers)
+    }
+
+    @Test
+    fun failedUninstallDoesNotLeaveAnErrorInTheList() = runTest {
+        val files = FakeFileStore()
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            listInstalled = { listOf(installed) },
+            deleteInstalled = { _, _ -> DriverDeleteOutcome(DriverDeleteResult.NOT_FOUND) },
+        )
+        controller.load()
+        yield()
+        val before = controller.state.value
+
+        repeat(2) {
+            controller.deleteDriver(installed.driverId).join()
+            val notice = assertIs<DriverNotice.DeleteFailed>(controller.state.value.notice)
+            assertEquals(DriverDeleteResult.NOT_FOUND, notice.result)
+            assertEquals(0, notice.resetCount)
+            controller.dismissNotice(notice)
+            assertEquals(before, controller.state.value)
+        }
+    }
+
+    @Test
+    fun failedUninstallReportsOnlyBindingsActuallyReset() = runTest {
+        val files = FakeFileStore()
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            deleteInstalled = { _, reset ->
+                if (!reset) error("storage unavailable")
+                DriverDeleteOutcome(
+                    DriverDeleteResult.IO_ERROR,
+                    resetPackageNames = listOf("app.one", "app.two"),
+                )
+            },
+        )
+        controller.deleteDriver(installed.driverId, resetBindings = true).join()
+        val first = assertIs<DriverNotice.DeleteFailed>(controller.state.value.notice)
+        assertEquals(DriverDeleteResult.IO_ERROR, first.result)
+        assertEquals(2, first.resetCount)
+        controller.deleteDriver(installed.driverId).join()
+        val second = assertIs<DriverNotice.DeleteFailed>(controller.state.value.notice)
+        assertEquals(DriverDeleteResult.IO_ERROR, second.result)
+        assertEquals(0, second.resetCount)
+        assertFalse(controller.state.value.isBusy)
+    }
+
+    @Test
+    fun failedRefreshAfterUninstallRetriesOnlyTheList() = runTest {
+        val files = FakeFileStore()
+        val other = installed.copy(driverId = "driver-b")
+        var reads = 0
+        var deletes = 0
+        val controller = DriversController(
+            moduleController = createModuleController(files, ConfigRepository(files), this),
+            scope = this,
+            listInstalled = {
+                when (++reads) {
+                    1 -> listOf(installed, other)
+                    2 -> error("list unavailable")
+                    else -> listOf(other)
+                }
+            },
+            deleteInstalled = { _, _ ->
+                deletes++
+                DriverDeleteOutcome(DriverDeleteResult.DELETED)
+            },
+        )
+        controller.load()
+        yield()
+        controller.deleteDriver(installed.driverId).join()
+        assertEquals(listOf(other), controller.state.value.drivers)
+        assertTrue(controller.state.value.canRetryList)
+        assertIs<DriverNotice.RefreshFailed>(controller.state.value.notice)
+
+        controller.refreshDrivers().join()
+        assertEquals(1, deletes)
+        assertNull(controller.state.value.notice)
+        assertEquals(DriverListStatus.FRESH, controller.state.value.listStatus)
+        assertFalse(controller.state.value.canRetryList)
     }
 
     @Test

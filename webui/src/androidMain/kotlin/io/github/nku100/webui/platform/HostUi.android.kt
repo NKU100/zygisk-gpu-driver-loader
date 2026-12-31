@@ -10,12 +10,21 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal actual suspend fun readDeviceInfo() = DeviceInfo(
     model = Build.MODEL.orEmpty(),
     release = Build.VERSION.RELEASE.orEmpty(),
     api = Build.VERSION.SDK_INT,
 )
+
+internal actual suspend fun readSystemGpuInfo() = withContext(Dispatchers.IO) {
+    querySystemGpuInfo { command ->
+        val result = PlatformBridge.executeRootCommand(command, timeoutSeconds = 3)
+        result.stdout.takeIf { result.errno == 0 }
+    }
+}
 
 internal actual suspend fun copyText(text: String): Boolean {
     val clipboard = PlatformBridge.appContext?.getSystemService(ClipboardManager::class.java) ?: return false
