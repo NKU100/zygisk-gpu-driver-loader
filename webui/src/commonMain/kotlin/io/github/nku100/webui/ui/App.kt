@@ -95,6 +95,7 @@ fun App(viewModel: AppViewModel) {
         } catch (_: Exception) {
             DeviceInfo()
         }
+        value = value.copy(gpu = viewModel.systemGpuInfo.await())
     }
 
     val navigator = rememberNavigator(Route.Main)

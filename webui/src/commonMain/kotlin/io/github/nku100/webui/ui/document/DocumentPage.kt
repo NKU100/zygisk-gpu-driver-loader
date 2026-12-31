@@ -30,6 +30,7 @@ import io.github.nku100.webui.generated.resources.document_license_text_title
 import io.github.nku100.webui.generated.resources.document_license_title
 import io.github.nku100.webui.generated.resources.document_load_failed
 import io.github.nku100.webui.generated.resources.document_loading
+import io.github.nku100.webui.generated.resources.driver_guide
 import io.github.nku100.webui.generated.resources.open_source_notices
 import io.github.nku100.webui.platform.openUrl
 import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
@@ -75,6 +76,7 @@ internal fun DocumentPage(
     }
     val blur = rememberDefaultBlurBackdrop(enableBlur)
     val title = when (allowedPath) {
+        DRIVER_GUIDE_PATH -> stringResource(Res.string.driver_guide)
         "THIRD_PARTY_NOTICES.md" -> stringResource(Res.string.open_source_notices)
         "LICENSE" -> stringResource(Res.string.document_license_title)
         else -> stringResource(Res.string.document_license_text_title)

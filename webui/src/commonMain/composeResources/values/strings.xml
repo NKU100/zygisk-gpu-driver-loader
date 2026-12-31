@@ -13,10 +13,15 @@
     <string name="module_version">Version: %1$s</string>
     <string name="config_path">Config Path</string>
     <string name="source_code">Source Code</string>
-    <string name="project_intro">Project overview</string>
-    <string name="project_intro_summary">Explore module features and usage</string>
+    <string name="driver_guide">User guide</string>
+    <string name="driver_guide_summary">Learn how to import and configure compatible drivers</string>
+    <string name="project_issues">Report an issue</string>
+    <string name="project_issues_summary">View known issues or send feedback</string>
     <string name="device_model">Device model</string>
     <string name="android_version">Android version</string>
+    <string name="gpu_model">GPU model</string>
+    <string name="system_vulkan_driver_version">System Vulkan driver version</string>
+    <string name="vulkan_api_version">Vulkan API version</string>
 
     <!-- AppsPage -->
     <string name="search_apps">Search apps…</string>

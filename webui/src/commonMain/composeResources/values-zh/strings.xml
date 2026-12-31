@@ -13,10 +13,15 @@
     <string name="module_version">版本：%1$s</string>
     <string name="config_path">配置路径</string>
     <string name="source_code">源代码</string>
-    <string name="project_intro">项目介绍</string>
-    <string name="project_intro_summary">了解模块的功能与使用方法</string>
+    <string name="driver_guide">使用指南</string>
+    <string name="driver_guide_summary">了解驱动导入、配置与兼容性</string>
+    <string name="project_issues">问题反馈</string>
+    <string name="project_issues_summary">查看已知问题或提交反馈</string>
     <string name="device_model">设备型号</string>
     <string name="android_version">Android 版本</string>
+    <string name="gpu_model">GPU 型号</string>
+    <string name="system_vulkan_driver_version">系统 Vulkan 驱动版本</string>
+    <string name="vulkan_api_version">Vulkan API 版本</string>
 
     <!-- AppsPage -->
     <string name="search_apps">搜索应用…</string>

@@ -6,6 +6,7 @@ data class DeviceInfo(
     val model: String = "",
     val release: String = "",
     val api: Int? = null,
+    val gpu: SystemGpuInfo = SystemGpuInfo(),
 ) {
     companion object {
         internal fun fromProperties(stdout: String): DeviceInfo {

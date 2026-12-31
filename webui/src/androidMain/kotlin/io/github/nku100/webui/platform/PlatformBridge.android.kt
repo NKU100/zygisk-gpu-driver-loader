@@ -122,7 +122,7 @@ actual object PlatformBridge {
 
     actual fun currentTimeMillis(): Long = System.currentTimeMillis()
 
-    private suspend fun executeRootCommand(
+    internal suspend fun executeRootCommand(
         command: String,
         timeoutSeconds: Long,
         input: String? = null,

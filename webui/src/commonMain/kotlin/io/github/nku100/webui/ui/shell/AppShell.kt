@@ -35,6 +35,7 @@ import io.github.nku100.webui.ui.component.FloatingBottomBar
 import io.github.nku100.webui.ui.component.FloatingBottomBarItem
 import io.github.nku100.webui.ui.component.SearchPanelState
 import io.github.nku100.webui.ui.component.hidesBottomBar
+import io.github.nku100.webui.ui.document.DRIVER_GUIDE_PATH
 import io.github.nku100.webui.ui.navigation.LocalNavigator
 import io.github.nku100.webui.ui.navigation.Route
 import io.github.nku100.webui.ui.screen.BottomTab
@@ -259,6 +260,9 @@ fun AppShell(
                                 moduleState = moduleState,
                                 deviceInfo = deviceInfo,
                                 onRefresh = moduleController::refreshRoot,
+                                onOpenGuide = {
+                                    if (navigator.current() == Route.Main) navigator.push(Route.Document(DRIVER_GUIDE_PATH))
+                                },
                                 bottomPadding = bottomPadding,
                                 enableBlur = config.enableBlur,
                             )
