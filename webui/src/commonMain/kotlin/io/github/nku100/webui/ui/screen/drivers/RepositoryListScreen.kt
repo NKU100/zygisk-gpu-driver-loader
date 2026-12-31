@@ -45,7 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.Role
@@ -96,6 +95,7 @@ import io.github.nku100.webui.ui.component.OverlayBackHandler
 import io.github.nku100.webui.ui.component.StatusTag
 import io.github.nku100.webui.ui.component.hideEditableInput
 import io.github.nku100.webui.ui.component.readEditableInputValue
+import io.github.nku100.webui.ui.util.glassListScroll
 import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
 import io.github.nku100.webui.ui.util.rememberGlassTopAppBarBandBrush
 import io.github.nku100.webui.ui.util.topBarDefaultWindowInsetsPadding
@@ -112,7 +112,6 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
@@ -125,8 +124,6 @@ import top.yukonga.miuix.kmp.icon.symbol.MoreCircle
 import top.yukonga.miuix.kmp.icon.symbol.Unstar
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 private enum class Edit { ADD, DEFAULTS, REMOVE }
 
@@ -204,10 +201,7 @@ internal fun RepositoryListScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize()
-                .scrollEndHaptic()
-                .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier),
+                .glassListScroll(backdrop, scrollBehavior),
             contentPadding = padding,
             overscrollEffect = null,
         ) {
