@@ -10,6 +10,7 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.Assume.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -234,6 +235,77 @@ class DriverZipIntegrationTest {
             assertEquals("[]", index.readText())
             assertEquals(listOf("index.json"), root.listFiles()!!.map { it.name })
             assertClean()
+        }
+    }
+
+    @Test
+    fun listsCompleteDriversInOrderWithOneIndexReadAndTwoBatches() = runBlocking {
+        sandbox {
+            val records = seedDrivers(100, "GPU's 测试 $(echo name).so")
+            check(File(root, records[0].driverId + "/meta.json").delete())
+            check(File(root, records[63].driverId + "/" + records[63].libraryName).delete())
+            check(File(root, records[64].driverId + "/meta.json").delete())
+            val installed = DriverRepository.listStored { command ->
+                val result = execute(command)
+                result.copy(stdout = result.stdout.removeSuffix("\n"))
+            }
+            val expected = records.subList(1, 63) + records.drop(65)
+            assertEquals(expected.map { it.info() }, installed)
+            assertEquals(3, commands.size)
+        }
+    }
+
+    @Test
+    fun listingBoundsEachCommandByEncodedBytesEvenForLongFileNames() = runBlocking {
+        sandbox {
+            val records = seedDrivers(64, "驱".repeat(20) + ".so")
+            assertEquals(records.map { it.info() }, DriverRepository.listStored(execute))
+            assertEquals(3, commands.size)
+            assertTrue(commands.all { it.encodeToByteArray().size <= 16 * 1024 })
+        }
+    }
+
+    @Test
+    fun listingRejectsAnOversizedRecordBeforePassingItToTheShell() = runBlocking {
+        sandbox {
+            val driver = seedDrivers(1).single()
+            index.writeText(Json.encodeToString(listOf(driver.copy(libraryName = "x".repeat(16 * 1024)))))
+            val failure = assertFailsWith<DriverStoreException> { DriverRepository.listStored(execute) }
+            assertEquals(DriverArchiveError.STORAGE_ERROR, failure.code)
+            assertEquals(1, commands.size)
+        }
+    }
+
+    @Test
+    fun listingRejectsBrokenSecondBatchWithoutReturningPartialResults() = runBlocking {
+        sandbox {
+            seedDrivers(66)
+            for (reply in listOf(
+                ShellResult(-1, "11", "timeout"),
+                ShellResult(0, "1", ""),
+                ShellResult(0, "110", ""),
+                ShellResult(0, "1x", ""),
+            )) {
+                commands.clear()
+                intercept = { if (commands.size == 3) reply else null }
+                val failure = assertFailsWith<DriverStoreException> { DriverRepository.listStored(execute) }
+                assertEquals(DriverArchiveError.STORAGE_ERROR, failure.code)
+                assertEquals(3, commands.size)
+            }
+        }
+    }
+
+    @Test
+    fun listingSkipsUnsafeRecordsBeforeIssuingFileChecks() = runBlocking {
+        sandbox {
+            val driver = seedDrivers(1).single()
+            index.writeText(Json.encodeToString(listOf(
+                driver.copy(abi = "x86"),
+                driver.copy(driverId = "../invalid"),
+                driver.copy(libraryName = "../other.so"),
+            )))
+            assertTrue(DriverRepository.listStored(execute).isEmpty())
+            assertEquals(1, commands.size)
         }
     }
 
@@ -473,6 +545,21 @@ class DriverZipIntegrationTest {
                     ShellResult(-1, "", "lost reply after successful move")
                 } else ShellResult(exit, output, "")
             }
+        }
+
+        fun seedDrivers(count: Int, library: String = "libtest.so"): List<DriverRecord> {
+            val suffix = library.encodeToByteArray().toHexString()
+            val records = List(count) { i ->
+                val hash = i.toString(16).padStart(64, '0')
+                val id = "$hash:arm64-v8a:$suffix"
+                val dir = File(root, id)
+                check(dir.mkdir())
+                File(dir, "meta.json").writeText("{}")
+                File(dir, library).writeText("")
+                DriverRecord(id, "GPU $i", library, "arm64-v8a", i.toLong(), hash)
+            }
+            index.writeText(Json.encodeToString(records))
+            return records
         }
 
         suspend fun importArchive(
