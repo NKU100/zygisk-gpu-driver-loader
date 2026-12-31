@@ -57,8 +57,6 @@ fun ModuleConfig.withTargetPackageEnabled(packageName: String, enabled: Boolean)
 data class PackageSettings(
     /** Selected imported graphics driver, or empty for the system driver. */
     val driverId: String = "",
-    /** Optional note/description for this package. */
-    val note: String = "",
 )
 
 internal fun MutableMap<String, PackageSettings>.putOrRemoveDefault(packageName: String, settings: PackageSettings) {
@@ -75,10 +73,6 @@ internal fun ModuleConfig.withPackageSettings(packageName: String, settings: Pac
     return copy(packageSettings = updated)
 }
 
-internal fun PackageSettings.mergeEdits(before: PackageSettings, requested: PackageSettings) = copy(
-    note = mergeField(before.note, requested.note, note),
-)
-
-/** Package names with at least one non-default per-package setting. */
+/** Packages bound to a custom driver, regardless of whether hooking is enabled. */
 fun ModuleConfig.configuredPackages(): Set<String> =
-    packageSettings.filterValues { it != PackageSettings() }.keys.toSet()
+    packageSettings.filterValues { it.driverId.isNotEmpty() }.keys.toSet()

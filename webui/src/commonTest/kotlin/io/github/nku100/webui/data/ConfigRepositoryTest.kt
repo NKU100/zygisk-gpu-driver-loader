@@ -84,7 +84,7 @@ class ConfigRepositoryTest {
         val config = ModuleConfig(
             targetPackages = listOf("com.example.app"),
             enabled = false,
-            packageSettings = mapOf("com.example.app" to PackageSettings(note = "WARN")),
+            packageSettings = mapOf("com.example.app" to PackageSettings(driverId = "driver-a")),
         )
 
         ConfigRepository(files).update { config }
@@ -120,7 +120,7 @@ class ConfigRepositoryTest {
                       ],
                       "enabled": false,
                       "packageSettings": {
-                        "example.first": {"note": "keep"}
+                        "example.first": {"driverId": "driver-a"}
                       }
                     }
                 """.trimIndent(),
@@ -131,7 +131,7 @@ class ConfigRepositoryTest {
 
         assertEquals(listOf("example.first", "example.second"), config.targetPackages)
         assertFalse(config.enabled)
-        assertEquals("keep", config.packageSettings.getValue("example.first").note)
+        assertEquals("driver-a", config.packageSettings.getValue("example.first").driverId)
     }
 
     @Test
@@ -222,13 +222,28 @@ class ConfigRepositoryTest {
 
     @Test
     fun editRetainsUnrecognizedFieldsWrittenByAnotherVersion() = runTest {
-        val raw = """{"enabled":false,"future":11,"packageSettings":{"app":{"note":"old","extra":[1]}}}"""
+        val raw = """{"enabled":false,"future":11,"packageSettings":{"app":{"driverId":"old","note":"keep","extra":[1]}}}"""
         val files = FakeFileStore(mutableMapOf(ModuleInfo.CONFIG_PATH to raw))
         ConfigRepository(files).update {
-            it.copy(enabled = true, packageSettings = mapOf("app" to PackageSettings(note = "new")))
+            it.copy(enabled = true, packageSettings = mapOf("app" to PackageSettings(driverId = "new")))
         }
         val actual = Json.parseToJsonElement(files.files.getValue(ModuleInfo.CONFIG_PATH)).jsonObject
-        val expected = Json.parseToJsonElement("""{"future":11,"packageSettings":{"app":{"note":"new","extra":[1]}}}""")
+        val expected = Json.parseToJsonElement("""{"future":11,"packageSettings":{"app":{"driverId":"new","note":"keep","extra":[1]}}}""")
         assertEquals(expected, actual)
+    }
+
+    @Test
+    fun clearingDriverKeepsLegacyNoteOnDiskWithoutRestoringConfiguredStatus() = runTest {
+        val raw = """{"packageSettings":{"app":{"driverId":"old","note":"keep"}}}"""
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.CONFIG_PATH to raw))
+        val repository = ConfigRepository(files)
+        val saved = repository.update { it.withPackageSettings("app", PackageSettings()) }
+
+        assertTrue(saved.configuredPackages().isEmpty())
+        assertTrue(repository.load().configuredPackages().isEmpty())
+        assertEquals(
+            Json.parseToJsonElement("""{"packageSettings":{"app":{"note":"keep"}}}"""),
+            Json.parseToJsonElement(files.files.getValue(ModuleInfo.CONFIG_PATH)),
+        )
     }
 }

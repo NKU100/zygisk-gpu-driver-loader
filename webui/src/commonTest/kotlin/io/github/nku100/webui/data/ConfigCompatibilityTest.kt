@@ -8,7 +8,7 @@ import kotlin.test.assertFalse
 
 class ConfigCompatibilityTest {
     @Test
-    fun legacyLogSettingsAreIgnoredWithoutLosingBindingsOrPreferences() {
+    fun legacyNotesAndLogSettingsAreIgnoredWithoutLosingBindingsOrPreferences() {
         val legacy = """
             {
               "enabled": false,
@@ -33,7 +33,7 @@ class ConfigCompatibilityTest {
             themeMode = "DARK",
             enableBlur = false,
             packageSettings = mapOf(
-                "example.active" to PackageSettings(driverId = "sha256:driver-a", note = "保留备注"),
+                "example.active" to PackageSettings(driverId = "sha256:driver-a"),
                 "example.inactive" to PackageSettings(driverId = "sha256:driver-b"),
             ),
         )
@@ -41,7 +41,7 @@ class ConfigCompatibilityTest {
         val decoded = ConfigRepository.decode(legacy)
         assertEquals(expected, decoded)
         val saved = Json.encodeToString(decoded)
-        for (removed in listOf("logLevel", "logTag", "dumpStackTrace")) {
+        for (removed in listOf("note", "logLevel", "logTag", "dumpStackTrace")) {
             assertFalse(saved.contains("\"$removed\""))
         }
         assertEquals(expected, ConfigRepository.decode(saved))
@@ -62,8 +62,7 @@ class ConfigCompatibilityTest {
               "driverRepositories": ["example/drivers"],
               "packageSettings": {
                 "flar2.devcheck": {
-                  "driverId": "driver-a",
-                  "note": "保留备注"
+                  "driverId": "driver-a"
                 }
               }
             }
@@ -76,7 +75,7 @@ class ConfigCompatibilityTest {
             ),
             driverRepositories = listOf("example/drivers"),
             packageSettings = mapOf(
-                "flar2.devcheck" to PackageSettings(driverId = "driver-a", note = "保留备注"),
+                "flar2.devcheck" to PackageSettings(driverId = "driver-a"),
             ),
         )
 

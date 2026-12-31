@@ -4,7 +4,6 @@ import io.github.nku100.webui.ModuleInfo
 import io.github.nku100.webui.data.ConfigRepository
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.ModuleRepository
-import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.data.TestConfigFileStore
 import io.github.nku100.webui.platform.RootEnvironment
 import kotlinx.coroutines.CompletableDeferred
@@ -69,7 +68,7 @@ class ConfigReadGuardTest {
         files.controller.load()
         files.content = "{invalid"
         files.controller.load()
-        files.controller.savePackageSettings("com.example.app", PackageSettings(), PackageSettings(note = "new"))
+        files.controller.toggleTargetPackage("com.example.app", true)
         assertEquals("{invalid", files.content)
         assertEquals(original, files.controller.state.value.config)
     }

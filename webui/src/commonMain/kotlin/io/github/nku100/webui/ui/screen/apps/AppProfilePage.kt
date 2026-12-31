@@ -48,7 +48,6 @@ import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import io.github.nku100.webui.ui.component.EditableTextPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.More
@@ -64,7 +63,6 @@ data class AppProfileUiState(
 
 data class AppProfileActions(
     val onBack: () -> Unit,
-    val onSaveText: suspend (before: PackageSettings, requested: PackageSettings) -> Boolean,
     val onToggleTarget: (enabled: Boolean) -> Unit,
     val onSelectDriver: (String) -> Unit = {},
     val onLaunchApp: () -> Unit = {},
@@ -229,25 +227,6 @@ fun AppProfilePage(
                     fontSize = 13.sp,
                     color = colorScheme.onSurfaceVariantSummary,
                 )
-            }
-
-            item {
-                Card(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    EditableTextPreference(
-                        title = stringResource(Res.string.section_note),
-                        summary = settings.note.ifBlank { stringResource(Res.string.note_placeholder) },
-                        value = settings.note,
-                        dialogSummary = stringResource(Res.string.note_placeholder),
-                        singleLine = false,
-                        onSave = { before, value ->
-                            actions.onSaveText(settings.copy(note = before), settings.copy(note = value))
-                        },
-                    )
-                }
             }
 
             item { Spacer(Modifier.height(bottomPadding)) }

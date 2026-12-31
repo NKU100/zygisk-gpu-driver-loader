@@ -35,7 +35,8 @@ class DriverZipIntegrationTest {
             }
             val result = DriverRepository.deleteStoredAndResetBindings(id, lineBridge)
             assertEquals(DriverDeleteResult.DELETED, result.result)
-            assertEquals(PackageSettings(note = "keep"), ConfigRepository.decode(config.readText()).packageSettings["app"])
+            assertTrue(ConfigRepository.decode(config.readText()).configuredPackages().isEmpty())
+            assertTrue(config.readText().contains("\"note\": \"keep\""))
             assertEquals(false, ConfigRepository.decode(config.readText()).enabled)
             assertEquals(true, config.readText().contains("\"extra\": 1"))
             assertEquals("[]", index.readText())

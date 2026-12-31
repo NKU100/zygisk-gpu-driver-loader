@@ -357,7 +357,7 @@ class DriversControllerTest {
     }
 
     @Test
-    fun immediateDriverSelectionPreservesTheLatestNote() = runTest {
+    fun immediateDriverSelectionPreservesLegacyFieldsWrittenByAnOlderClient() = runTest {
         val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
         val disk = ConfigRepository(files)
         val moduleController = createModuleController(files, disk, this)
@@ -366,13 +366,14 @@ class DriversControllerTest {
         val controller = DriversController(moduleController, this, listInstalled = { listOf(installed) })
         controller.load()
         yield()
-        val latest = PackageSettings(driverId = "another", note = "other client")
-        disk.update { it.copy(packageSettings = mapOf("com.example.app" to latest)) }
+        files.files[ModuleInfo.CONFIG_PATH] =
+            """{"packageSettings":{"com.example.app":{"driverId":"another","note":"other client"}}}"""
         controller.setPackageDriver("com.example.app", installed.driverId)
         yield()
-        val expected = latest.copy(driverId = installed.driverId)
+        val expected = PackageSettings(driverId = installed.driverId)
         assertEquals(expected, disk.load().packageSettings["com.example.app"])
         assertEquals(expected, moduleController.packageSettings("com.example.app"))
+        assertTrue(files.read(ModuleInfo.CONFIG_PATH).contains("other client"))
     }
 
     @Test
@@ -429,7 +430,7 @@ class DriversControllerTest {
     }
 
     @Test
-    fun driverBindingIsValidatedAndSurvivesNoteEdits() = runTest {
+    fun driverBindingIsValidatedAndSurvivesTogglingTheHook() = runTest {
         val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
         val configRepository = ConfigRepository(files)
         val moduleController = createModuleController(files, configRepository, CoroutineScope(coroutineContext))
@@ -454,12 +455,12 @@ class DriversControllerTest {
             moduleController.state.value.config.packageSettings.getValue("com.example.app").driverId,
         )
 
-        moduleController.savePackageSettings("com.example.app", PackageSettings(), PackageSettings(note = "keep"))
+        moduleController.toggleTargetPackage("com.example.app", true)
         yield()
 
-        val saved = configRepository.load().packageSettings.getValue("com.example.app")
-        assertEquals(installed.driverId, saved.driverId)
-        assertEquals("keep", saved.note)
+        val saved = configRepository.load()
+        assertEquals(installed.driverId, saved.packageSettings.getValue("com.example.app").driverId)
+        assertEquals(listOf("com.example.app"), saved.targetPackages)
     }
 
     @Test
@@ -478,7 +479,7 @@ class DriversControllerTest {
         val original = ModuleConfig(
             themeMode = "DARK",
             targetPackages = listOf("com.example.keep"),
-            packageSettings = mapOf("com.example.keep" to PackageSettings(note = "keep")),
+            packageSettings = mapOf("com.example.keep" to PackageSettings(driverId = "keep")),
         )
         files.files[ModuleInfo.CONFIG_PATH] = ConfigRepository.encode(original)
 
@@ -542,22 +543,19 @@ class DriversControllerTest {
     }
 
     @Test
-    fun batchPreservesAnotherClientsSwitchAndNotes() = runTest {
+    fun batchPreservesAnotherClientsSwitchAndUnrelatedBindings() = runTest {
         withBatch { controller, _, disk, draft ->
             disk.update {
                 it.copy(
                     enabled = false,
-                    packageSettings = mapOf(
-                        "game.one" to PackageSettings(note = "same app"),
-                        "other" to PackageSettings(note = "other app", driverId = "other"),
-                    ),
+                    packageSettings = mapOf("other" to PackageSettings(driverId = "other")),
                 )
             }
             assertEquals(DriverAppsSaveResult.Saved, controller.saveDriverApps(draft))
             val saved = disk.load()
             assertFalse(saved.enabled)
-            assertEquals(PackageSettings(note = "same app", driverId = installed.driverId), saved.packageSettings["game.one"])
-            assertEquals(PackageSettings(note = "other app", driverId = "other"), saved.packageSettings["other"])
+            assertEquals(installed.driverId, saved.packageSettings.getValue("game.one").driverId)
+            assertEquals("other", saved.packageSettings.getValue("other").driverId)
         }
     }
 
@@ -565,7 +563,7 @@ class DriversControllerTest {
     fun oneChangedDriverRejectsBothRowsAndKeepsDraft() = runTest {
         withBatch { controller, module, disk, draft ->
             val latest = disk.update {
-                it.copy(packageSettings = mapOf("game.two" to PackageSettings(driverId = "external", note = "keep")))
+                it.copy(packageSettings = mapOf("game.two" to PackageSettings(driverId = "external")))
             }
             assertEquals(DriverAppsSaveResult.Conflict(latest), controller.saveDriverApps(draft))
             assertEquals(latest, disk.load())
@@ -675,7 +673,7 @@ class DriversControllerTest {
             targetPackages = listOf("com.example.on"),
             packageSettings = mapOf(
                 "com.example.on" to PackageSettings(driverId = installed.driverId),
-                "com.example.other" to PackageSettings(driverId = "other-driver", note = "keep"),
+                "com.example.other" to PackageSettings(driverId = "other-driver"),
             ),
         )
         configRepository.update { original }
@@ -705,7 +703,6 @@ class DriversControllerTest {
         assertNull(saved.packageSettings["com.example.on"])
         assertEquals(installed.driverId, saved.packageSettings.getValue("com.example.off").driverId)
         assertEquals("other-driver", saved.packageSettings.getValue("com.example.other").driverId)
-        assertEquals("keep", saved.packageSettings.getValue("com.example.other").note)
     }
 
     @Test
@@ -1002,7 +999,7 @@ class DriversControllerTest {
         val configRepository = ConfigRepository(files)
         val original = ModuleConfig(
             packageSettings = mapOf(
-                "com.example.app" to PackageSettings(driverId = installed.driverId, note = "keep"),
+                "com.example.app" to PackageSettings(driverId = installed.driverId),
             ),
         )
         configRepository.update { original }
@@ -1018,11 +1015,7 @@ class DriversControllerTest {
                 currentDrivers = emptyList()
                 DriverDeleteOutcome(
                     result = DriverDeleteResult.DELETED,
-                    updatedConfig = original.copy(
-                        packageSettings = mapOf(
-                            "com.example.app" to PackageSettings(note = "keep"),
-                        ),
-                    ),
+                    updatedConfig = original.copy(packageSettings = emptyMap()),
                     resetPackageNames = listOf("com.example.app"),
                 )
             },
@@ -1033,9 +1026,7 @@ class DriversControllerTest {
         controller.deleteDriver(installed.driverId, resetBindings = true)
         yield()
 
-        val binding = moduleController.state.value.config.packageSettings.getValue("com.example.app")
-        assertEquals("", binding.driverId)
-        assertEquals("keep", binding.note)
+        assertNull(moduleController.state.value.config.packageSettings["com.example.app"])
         assertTrue(controller.state.value.drivers.isEmpty())
         assertEquals(DriverListStatus.FRESH, controller.state.value.listStatus)
     }

@@ -7,8 +7,6 @@ import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.ModuleMetadata
 import io.github.nku100.webui.data.ModuleRepository
 import io.github.nku100.webui.data.PackageSettings
-import io.github.nku100.webui.data.mergeEdits
-import io.github.nku100.webui.data.withPackageSettings
 import io.github.nku100.webui.data.withTargetPackageEnabled
 import io.github.nku100.webui.platform.RootEnvironment
 import io.github.nku100.webui.ui.screen.settings.UpdateChannel
@@ -171,17 +169,6 @@ class ModuleController(
         launchNow { persistConfigNow(transform = edit) }
     }
 
-    suspend fun savePackageSettings(
-        packageName: String,
-        before: PackageSettings,
-        requested: PackageSettings,
-        inlineConflict: Boolean = false,
-    ): Boolean = persistConfigNow(inlineConflict) { config ->
-        val current = config.packageSettings[packageName] ?: PackageSettings()
-        val merged = current.mergeEdits(before, requested)
-        if (merged == current) config else config.withPackageSettings(packageName, merged)
-    }
-
     internal suspend fun updateConfigAndWait(
         reportFailure: Boolean = true,
         requiredDriver: String? = null,
@@ -235,7 +222,6 @@ class ModuleController(
         _state.value.config.packageSettings[packageName] ?: PackageSettings()
 
     private suspend fun persistConfigNow(
-        inlineConflict: Boolean = false,
         reportFailure: Boolean = true,
         requiredDriver: String? = null,
         transform: (ModuleConfig) -> ModuleConfig,
@@ -265,9 +251,9 @@ class ModuleController(
             } catch (error: CancellationException) {
                 publishConfig(confirmed)
                 throw error
-            } catch (conflict: ConfigConflict) {
+            } catch (_: ConfigConflict) {
                 publishConfig(confirmed)
-                if (reportFailure && (!inlineConflict || conflict.contended)) notifyConflict()
+                if (reportFailure) notifyConflict()
                 false
             } catch (error: Throwable) {
                 publishConfig(confirmed)
