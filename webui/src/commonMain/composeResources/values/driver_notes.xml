@@ -2,10 +2,4 @@
     <string name="driver_notes_title">Release notes</string>
     <string name="driver_notes_open_release">Open release on GitHub</string>
     <string name="driver_notes_empty">No release notes</string>
-    <string name="driver_notes_details">Details</string>
-    <string name="driver_notes_alert_note">Note</string>
-    <string name="driver_notes_alert_tip">Tip</string>
-    <string name="driver_notes_alert_important">Important</string>
-    <string name="driver_notes_alert_warning">Warning</string>
-    <string name="driver_notes_alert_caution">Caution</string>
 </resources>
