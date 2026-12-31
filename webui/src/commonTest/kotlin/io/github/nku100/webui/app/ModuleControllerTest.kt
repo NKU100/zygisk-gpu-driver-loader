@@ -7,6 +7,7 @@ import io.github.nku100.webui.data.ModuleMetadata
 import io.github.nku100.webui.data.ModuleRepository
 import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.data.TestConfigFileStore
+import io.github.nku100.webui.data.mergeField
 import io.github.nku100.webui.platform.RootEnvironment
 import io.github.nku100.webui.platform.RootImplementation
 import io.github.nku100.webui.ui.screen.settings.UpdateChannel
@@ -395,38 +396,28 @@ class ModuleControllerTest {
     }
 
     @Test
-    fun clearingNotesRemovesOnlyProfilesWithoutADriverAndKeepsHookState() = runTest {
-        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+    fun legacyNotesDoNotAffectTargetStateOrDriverSelection() = runTest {
+        val raw = """{
+            "targetPackages":["app.enabled"],
+            "packageSettings":{
+                "app.enabled":{"note":"old"},
+                "app.bound":{"driverId":"driver-a","note":"old"}
+            }
+        }"""
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp, ModuleInfo.CONFIG_PATH to raw))
         val repository = ConfigRepository(files)
-        val original = ModuleConfig(
-            targetPackages = listOf("app.note"),
-            packageSettings = mapOf(
-                "app.note" to PackageSettings(note = "remove"),
-                "app.bound" to PackageSettings(driverId = "driver-a", note = "remove"),
-                "app.legacy" to PackageSettings(),
-            ),
-        )
-        repository.update { original }
         val controller = createController(files, repository, scope = this)
         controller.load()
         yield()
 
-        controller.savePackageSettings("app.note", controller.packageSettings("app.note"), PackageSettings())
-        controller.savePackageSettings("app.bound", controller.packageSettings("app.bound"), PackageSettings())
-        yield()
-
-        val expected = original.copy(
-            packageSettings = mapOf(
-                "app.bound" to PackageSettings(driverId = "driver-a"),
-                "app.legacy" to PackageSettings(),
-            ),
-        )
-        assertEquals(expected, controller.state.value.config)
-        assertEquals(expected, repository.load())
+        assertEquals(listOf("app.enabled"), controller.state.value.config.targetPackages)
+        assertEquals(PackageSettings(), controller.packageSettings("app.enabled"))
+        assertEquals(PackageSettings(driverId = "driver-a"), controller.packageSettings("app.bound"))
+        assertEquals(raw, files.read(ModuleInfo.CONFIG_PATH))
     }
 
     @Test
-    fun targetToggleAndPackageSettingsPersistThroughConfigRepository() = runTest {
+    fun targetTogglePersistsWithoutCreatingADriverBinding() = runTest {
         val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
         val configRepository = ConfigRepository(files)
         val controller = createController(
@@ -442,10 +433,8 @@ class ModuleControllerTest {
         assertEquals(listOf("com.example.app"), controller.state.value.config.targetPackages)
         assertEquals(listOf("com.example.app"), configRepository.load().targetPackages)
 
-        val settings = PackageSettings(note = "note")
-        assertTrue(controller.savePackageSettings("com.example.app", PackageSettings(), settings))
-        assertEquals(settings, controller.state.value.config.packageSettings["com.example.app"])
-        assertEquals(settings, configRepository.load().packageSettings["com.example.app"])
+        assertTrue(controller.state.value.config.packageSettings.isEmpty())
+        assertTrue(configRepository.load().packageSettings.isEmpty())
     }
 
     private suspend fun withTwoClients(
@@ -489,31 +478,28 @@ class ModuleControllerTest {
     }
 
     @Test
-    fun twoClientsPreserveDriverWhenAStaleNoteFormIsSubmittedAfterReload() = runTest {
+    fun staleTargetToggleKeepsTheLatestDriverSelection() = runTest {
         withTwoClients(this) { _, b, disk ->
-            val form = b.packageSettings("com.test.one")
             disk.update { it.copy(packageSettings = mapOf("com.test.one" to PackageSettings(driverId = "keep-me"))) }
-            b.load()
+            b.toggleTargetPackage("com.test.one", true)
             yield()
+            assertEquals(listOf("com.test.one"), disk.load().targetPackages)
             assertEquals("keep-me", b.packageSettings("com.test.one").driverId)
-            b.savePackageSettings("com.test.one", form, form.copy(note = "new note"))
-            val profile = disk.load().packageSettings.getValue("com.test.one")
-            assertEquals("new note", profile.note)
-            assertEquals("keep-me", profile.driverId)
+            assertEquals(disk.load(), b.state.value.config)
         }
     }
 
     @Test
-    fun twoClientsKeepNewestNoteWhenRefreshingHomeBeforeSaving() = runTest {
+    fun twoClientsKeepNewestBindingWhenRefreshingHomeBeforeSaving() = runTest {
         withTwoClients(this) { a, b, disk ->
-            a.savePackageSettings("com.test.one", PackageSettings(), PackageSettings(note = "keep-me"))
-            assertEquals("keep-me", disk.load().packageSettings["com.test.one"]?.note)
+            val settings = mapOf("com.test.one" to PackageSettings(driverId = "keep-me"))
+            a.updateConfigAndWait { it.copy(packageSettings = settings) }
             b.refreshRoot()
             yield()
             b.setNavigationBadgeEnabled(false)
             yield()
             assertFalse(disk.load().enableNavigationBadge)
-            assertEquals("keep-me", disk.load().packageSettings["com.test.one"]?.note)
+            assertEquals(settings, disk.load().packageSettings)
         }
     }
 
@@ -536,11 +522,17 @@ class ModuleControllerTest {
     @Test
     fun twoClientsRejectWholeEditIfOneRequestedFieldConflicts() = runTest {
         withTwoClients(this) { first, second, disk ->
-            first.savePackageSettings("com.test.one", PackageSettings(), PackageSettings(note = "remote"))
-            val requested = PackageSettings(note = "local", driverId = "stale")
-            assertFalse(second.savePackageSettings("com.test.one", PackageSettings(), requested))
+            first.updateConfigAndWait { it.copy(driverRepositories = listOf("owner/remote")) }
+            val saved = second.updateConfigAndWait { config ->
+                config.copy(
+                    enabled = false,
+                    driverRepositories = mergeField(null, listOf("owner/local"), config.driverRepositories),
+                )
+            }
+            assertFalse(saved)
             val stored = disk.load()
-            assertEquals(PackageSettings(note = "remote"), stored.packageSettings["com.test.one"])
+            assertTrue(stored.enabled)
+            assertEquals(listOf("owner/remote"), stored.driverRepositories)
             assertEquals(stored, second.state.value.config)
         }
     }
@@ -561,16 +553,17 @@ class ModuleControllerTest {
     @Test
     fun draftMatchingDiskSucceedsEvenIfTheLocalPreviewWouldConflict() = runTest {
         withTwoClients(this) { a, b, disk ->
-            val original = b.packageSettings("com.test.one")
-            val intermediate = original.copy(note = "first edit")
-            val desired = original.copy(note = "final value")
-            assertTrue(a.savePackageSettings("com.test.one", original, intermediate))
+            val intermediate = listOf("owner/first")
+            val desired = listOf("owner/final")
+            assertTrue(a.updateConfigAndWait { it.copy(driverRepositories = intermediate) })
             b.load()
             yield()
-            assertEquals(intermediate, b.packageSettings("com.test.one"))
-            assertTrue(a.savePackageSettings("com.test.one", intermediate, desired))
-            assertTrue(b.savePackageSettings("com.test.one", original, desired))
-            assertEquals(desired, b.packageSettings("com.test.one"))
+            assertEquals(intermediate, b.state.value.config.driverRepositories)
+            assertTrue(a.updateConfigAndWait { it.copy(driverRepositories = desired) })
+            assertTrue(b.updateConfigAndWait {
+                it.copy(driverRepositories = mergeField(null, desired, it.driverRepositories))
+            })
+            assertEquals(desired, b.state.value.config.driverRepositories)
             assertEquals(disk.load(), b.state.value.config)
         }
     }

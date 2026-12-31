@@ -344,20 +344,20 @@ class DriverRepositoryMutationTest {
     }
 
     @Test
-    fun anotherClientEditingANoteDuringResetCannotLoseIt() {
+    fun anotherClientEditingALegacyFieldDuringResetCannotLoseIt() {
         val shell = InMemoryRootShell()
         val imported = assertIs<DriverImportResult.Accepted>(completed { publish(shell, 'a', 1L) }).driver
-        val binding = PackageSettings(driverId = imported.driverId)
-        fun note(value: String) = ModuleConfig(packageSettings = mapOf("example.app" to binding.copy(note = value)))
-        shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(note("before")).encodeToByteArray()
+        fun snapshot(value: String) =
+            """{"packageSettings":{"example.app":{"driverId":"${imported.driverId}","note":"$value"}}}"""
+        shell.files[ModuleInfo.CONFIG_PATH] = snapshot("before").encodeToByteArray()
         shell.pauseOn = { it.startsWith("printf ") && it.contains("config.json.tmp-") }
         val deletion = start { DriverRepository.deleteStoredAndResetBindings(imported.driverId, shell::exec) }
         assertFalse(deletion.finished)
-        shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(note("after")).encodeToByteArray()
+        shell.files[ModuleInfo.CONFIG_PATH] = snapshot("after").encodeToByteArray()
         shell.resume()
 
         assertTrue(deletion.value().result != DriverDeleteResult.DELETED)
-        assertEquals(note("after"), ConfigRepository.decode(shell.text(ModuleInfo.CONFIG_PATH)))
+        assertEquals(snapshot("after"), shell.text(ModuleInfo.CONFIG_PATH))
         assertEquals(listOf(imported), completed { DriverRepository.listStored(shell::exec) })
     }
 
@@ -369,11 +369,11 @@ class DriverRepositoryMutationTest {
             enabled = false,
             targetPackages = listOf("example.active", "example.driverOnly"),
             packageSettings = mapOf(
-                "example.active" to PackageSettings(driverId = imported.driver.driverId, note = "active"),
-                "example.inactive" to PackageSettings(driverId = imported.driver.driverId, note = "inactive"),
+                "example.active" to PackageSettings(driverId = imported.driver.driverId),
+                "example.inactive" to PackageSettings(driverId = imported.driver.driverId),
                 "example.driverOnly" to PackageSettings(driverId = imported.driver.driverId),
                 "example.legacy" to PackageSettings(),
-                "example.other" to PackageSettings(driverId = "other-driver", note = "untouched"),
+                "example.other" to PackageSettings(driverId = "other-driver"),
             ),
         )
         shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(original).encodeToByteArray()
@@ -384,10 +384,8 @@ class DriverRepositoryMutationTest {
 
         val expected = original.copy(
             packageSettings = mapOf(
-                "example.active" to PackageSettings(note = "active"),
-                "example.inactive" to PackageSettings(note = "inactive"),
                 "example.legacy" to PackageSettings(),
-                "example.other" to PackageSettings(driverId = "other-driver", note = "untouched"),
+                "example.other" to PackageSettings(driverId = "other-driver"),
             ),
         )
         assertEquals(DriverDeleteResult.DELETED, outcome.result)
@@ -404,7 +402,7 @@ class DriverRepositoryMutationTest {
         val original = ModuleConfig(
             targetPackages = listOf("example.active", "example.other", "example.active"),
             packageSettings = mapOf(
-                "example.active" to PackageSettings(driverId = imported.driver.driverId, note = "keep"),
+                "example.active" to PackageSettings(driverId = imported.driver.driverId),
             ),
         )
         shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(original).encodeToByteArray()
@@ -415,7 +413,7 @@ class DriverRepositoryMutationTest {
 
         val expected = original.copy(
             targetPackages = listOf("example.active", "example.other"),
-            packageSettings = mapOf("example.active" to PackageSettings(note = "keep")),
+            packageSettings = emptyMap(),
         )
         assertEquals(DriverDeleteResult.DELETED, outcome.result)
         assertEquals(expected, outcome.updatedConfig)
@@ -449,7 +447,7 @@ class DriverRepositoryMutationTest {
         val shell = InMemoryRootShell()
         val imported = assertIs<DriverImportResult.Accepted>(completed { publish(shell, 'a', 1L) })
         val original = ModuleConfig(packageSettings = mapOf(
-            "example.app" to PackageSettings(driverId = imported.driver.driverId, note = "keep"),
+            "example.app" to PackageSettings(driverId = imported.driver.driverId),
         ))
         shell.files[ModuleInfo.CONFIG_PATH] = Json.encodeToString(original).encodeToByteArray()
         shell.failOn = { it.startsWith("mv ") && it.endsWith("'${shell.root}/index.json'") }
@@ -458,9 +456,7 @@ class DriverRepositoryMutationTest {
             DriverRepository.deleteStoredAndResetBindings(imported.driver.driverId, shell::exec)
         }
 
-        val updated = original.copy(packageSettings = mapOf(
-            "example.app" to PackageSettings(note = "keep"),
-        ))
+        val updated = original.copy(packageSettings = emptyMap())
         assertEquals(DriverDeleteResult.IO_ERROR, outcome.result)
         assertEquals(listOf("example.app"), outcome.resetPackageNames)
         assertEquals(updated, outcome.updatedConfig)

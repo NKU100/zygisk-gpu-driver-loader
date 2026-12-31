@@ -3,6 +3,7 @@ package io.github.nku100.webui.ui.screen.drivers
 import io.github.nku100.webui.app.AppSortConfig
 import io.github.nku100.webui.app.AppSortType
 import io.github.nku100.webui.data.ConfigConflict
+import io.github.nku100.webui.data.ConfigRepository
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.platform.PackageInfo
@@ -29,11 +30,21 @@ class DriverAppsStateTest {
     private fun config() = ModuleConfig(
         targetPackages = listOf("com.example.on", "com.example.system"),
         packageSettings = mapOf(
-            "com.example.on" to PackageSettings(driverId = currentDriver, note = "keep"),
+            "com.example.on" to PackageSettings(driverId = currentDriver),
             "com.example.partial" to PackageSettings(driverId = currentDriver),
             "com.example.system" to PackageSettings(driverId = currentDriver),
         ),
     )
+
+    @Test
+    fun legacyNoteAloneDoesNotExposeHiddenSystemApps() {
+        val legacy = ConfigRepository.decode(
+            """{"packageSettings":{"com.example.system":{"note":"old"}}}""",
+        )
+        val draft = DriverAppsDraft.create(currentDriver, packages, legacy)
+        assertEquals(packages.filterNot { it.isSystemApp }, filterDriverApps(packages, draft))
+        assertEquals(packages, filterDriverApps(packages, draft, showSystemApps = true))
+    }
 
     @Test
     fun savingFreezesEditsAndFailureAllowsRetryOfTheSameDraft() = runTest {
@@ -82,7 +93,7 @@ class DriverAppsStateTest {
         val latest = ModuleConfig(
             targetPackages = listOf("com.example.partial", "com.example.on"),
             packageSettings = mapOf(
-                "com.example.off" to PackageSettings(driverId = otherDriver, note = "external"),
+                "com.example.off" to PackageSettings(driverId = otherDriver),
                 "com.example.on" to PackageSettings(driverId = otherDriver),
             ),
         )
@@ -111,7 +122,7 @@ class DriverAppsStateTest {
         assertEquals(otherDriver, result.packageSettings["com.example.on"]?.driverId)
         assertTrue("com.example.on" in result.targetPackages)
         assertTrue("com.example.partial" in result.targetPackages)
-        assertEquals("external", result.packageSettings["com.example.off"]?.note)
+        assertEquals(currentDriver, result.packageSettings.getValue("com.example.off").driverId)
         editor.save()
         yield()
         assertEquals(2, writes)
@@ -173,8 +184,7 @@ class DriverAppsStateTest {
         assertEquals(currentDriver, applied.packageSettings.getValue("com.example.off").driverId)
 
         assertFalse("com.example.on" in applied.targetPackages)
-        assertEquals("", applied.packageSettings.getValue("com.example.on").driverId)
-        assertEquals("keep", applied.packageSettings.getValue("com.example.on").note)
+        assertNull(applied.packageSettings["com.example.on"])
 
         assertFalse("com.example.partial" in applied.targetPackages)
         assertNull(applied.packageSettings["com.example.partial"])
@@ -187,7 +197,7 @@ class DriverAppsStateTest {
         val original = ModuleConfig(
             targetPackages = listOf("com.example.off"),
             packageSettings = mapOf(
-                "com.example.off" to PackageSettings(driverId = otherDriver, note = "keep"),
+                "com.example.off" to PackageSettings(driverId = otherDriver),
             ),
         )
         val draft = DriverAppsDraft.create(currentDriver, packages, original)

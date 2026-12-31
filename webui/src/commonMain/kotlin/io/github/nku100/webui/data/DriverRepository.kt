@@ -237,7 +237,7 @@ object DriverRepository {
                         return@mutate DriverImportResult.Accepted(updated.info())
                     }
                 }
-                throw ConfigConflict(contended = true)
+                throw ConfigConflict()
             }
         } catch (error: DriverStoreException) {
             return DriverImportResult.Rejected(error.code)

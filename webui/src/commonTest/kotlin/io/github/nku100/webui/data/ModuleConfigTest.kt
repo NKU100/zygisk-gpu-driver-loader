@@ -5,18 +5,17 @@ import kotlin.test.assertEquals
 
 class ModuleConfigTest {
     @Test
-    fun configuredPackagesIgnoreDefaultEntries() {
-        val config = ModuleConfig(
-            packageSettings = mapOf(
-                "com.example.default" to PackageSettings(),
-                "com.example.note" to PackageSettings(note = "keep"),
-                "com.example.driver" to PackageSettings(driverId = "driver-one"),
-            ),
+    fun configuredPackagesIgnoreDefaultEntriesAndLegacyNotes() {
+        val config = ConfigRepository.decode(
+            """{
+                "packageSettings": {
+                    "com.example.default": {},
+                    "com.example.note": {"note":"old"},
+                    "com.example.driver": {"driverId":"driver-one","note":"old"}
+                }
+            }""",
         )
 
-        assertEquals(
-            setOf("com.example.note", "com.example.driver"),
-            config.configuredPackages(),
-        )
+        assertEquals(setOf("com.example.driver"), config.configuredPackages())
     }
 }

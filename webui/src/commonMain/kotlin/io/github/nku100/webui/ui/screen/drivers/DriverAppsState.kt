@@ -27,10 +27,9 @@ data class DriverAppBaseline(
     val packageName: String,
     val driverId: String = "",
     val hookEnabled: Boolean = false,
-    val hasNote: Boolean = false,
 ) {
     val hasProfile: Boolean
-        get() = driverId.isNotEmpty() || hookEnabled || hasNote
+        get() = driverId.isNotEmpty() || hookEnabled
 
     fun selection(currentDriverId: String): DriverAppSelection = when {
         driverId != currentDriverId -> DriverAppSelection.OFF
@@ -107,7 +106,7 @@ data class DriverAppsDraft(
             val base = baselines[packageName] ?: continue
             if (selection == base.selection(driverId)) continue
             val current = settings[packageName] ?: PackageSettings()
-            // A checkbox edits the binding and hook together. A note can change independently.
+            // A checkbox edits the binding and hook together.
             val (selectedDriver, enabled) = mergeField(
                 before = base.driverId to base.hookEnabled,
                 requested = (if (selection == DriverAppSelection.OFF) "" else driverId) to
@@ -137,12 +136,10 @@ data class DriverAppsDraft(
         ): DriverAppsDraft {
             val targets = config.targetPackages.toSet()
             val baselines = names.associateWith { name ->
-                val settings = config.packageSettings[name]
                 DriverAppBaseline(
                     packageName = name,
-                    driverId = settings?.driverId.orEmpty(),
+                    driverId = config.packageSettings[name]?.driverId.orEmpty(),
                     hookEnabled = name in targets,
-                    hasNote = !settings?.note.isNullOrBlank(),
                 )
             }
             return DriverAppsDraft(driverId = driverId, baselines = baselines)

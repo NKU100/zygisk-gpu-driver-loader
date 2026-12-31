@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
 /** The caller must ask the user to review the affected fields before trying again. */
-internal class ConfigConflict(val contended: Boolean = false) : IllegalStateException("Configuration changed elsewhere")
+internal class ConfigConflict : IllegalStateException("Configuration changed elsewhere")
 
 internal fun <T> mergeField(before: T, requested: T, current: T): T = when {
     before == requested -> current
@@ -39,7 +39,7 @@ class ConfigRepository(
             val requiredDrivers = current.requiredDriversFor(next) + listOfNotNull(requiredDriver)
             if (files.replaceIfUnchanged(configPath, snapshot, encoded, requiredDrivers)) return next
         }
-        throw ConfigConflict(contended = true)
+        throw ConfigConflict()
     }
 
     companion object {

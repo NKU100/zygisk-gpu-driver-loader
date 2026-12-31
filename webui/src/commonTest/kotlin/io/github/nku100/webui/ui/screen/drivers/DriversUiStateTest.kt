@@ -41,25 +41,23 @@ class DriversUiStateTest {
         val original = ModuleConfig(
             targetPackages = listOf("app.one"),
             packageSettings = mapOf(
-                "app.one" to PackageSettings(note = "keep"),
-                "app.two" to PackageSettings(driverId = "other", note = "other note"),
+                "app.one" to PackageSettings(driverId = "previous"),
+                "app.two" to PackageSettings(driverId = "other"),
             ),
         )
 
         val changed = original.withPackageDriver("app.one", "driver-a", listOf(installed))
 
         assertEquals("driver-a", changed?.packageSettings?.get("app.one")?.driverId)
-        assertEquals("keep", changed?.packageSettings?.get("app.one")?.note)
         assertEquals(original.packageSettings["app.two"], changed?.packageSettings?.get("app.two"))
         assertEquals(original.targetPackages, changed?.targetPackages)
     }
 
     @Test
     fun systemDriverClearsBindingAndUnknownDriverIsRejected() {
-        val config = ModuleConfig(packageSettings = mapOf("app.one" to PackageSettings(driverId = "driver-a", note = "keep")))
+        val config = ModuleConfig(packageSettings = mapOf("app.one" to PackageSettings(driverId = "driver-a")))
 
-        assertEquals("", config.withPackageDriver("app.one", "", listOf(installed))?.packageSettings?.get("app.one")?.driverId)
-        assertEquals("keep", config.withPackageDriver("app.one", "", listOf(installed))?.packageSettings?.get("app.one")?.note)
+        assertEquals(ModuleConfig(), config.withPackageDriver("app.one", "", listOf(installed)))
         assertNull(config.withPackageDriver("app.one", "missing", listOf(installed)))
     }
 
@@ -94,7 +92,7 @@ class DriversUiStateTest {
                 "app.active" to PackageSettings(driverId = "driver-a"),
                 "app.inactive" to PackageSettings(driverId = "driver-a"),
                 "app.other" to PackageSettings(driverId = "driver-b"),
-                "app.system" to PackageSettings(note = "keep"),
+                "app.system" to PackageSettings(),
             ),
         )
 
@@ -128,7 +126,7 @@ class DriversUiStateTest {
                 "app.active" to PackageSettings(driverId = "driver-a"),
                 "app.removed" to PackageSettings(driverId = "driver-a"),
                 "app.configured" to PackageSettings(driverId = "driver-a"),
-                "app.missing" to PackageSettings(driverId = "driver-b", note = "keep"),
+                "app.missing" to PackageSettings(driverId = "driver-b"),
             ),
         )
         val installed = setOf("app.active", "app.configured")
