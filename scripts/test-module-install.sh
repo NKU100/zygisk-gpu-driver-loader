@@ -20,6 +20,10 @@ TMPDIR="$install_test_dir/tmp"
 MODPATH="$install_test_dir/module"
 mkdir "$TMPDIR" "$MODPATH"
 export ZIPFILE TMPDIR MODPATH
+for license in "$(dirname "$0")"/../LICENSES/*.txt libadrenotools.txt linkernsbypass.txt; do
+    entry="LICENSES/${license##*/}"
+    unzip -tqq "$ZIPFILE" "$entry" "$entry.sha256"
+done
 unzip -oq "$ZIPFILE" module.prop customize.sh -d "$TMPDIR"
 
 BOOTMODE=true
