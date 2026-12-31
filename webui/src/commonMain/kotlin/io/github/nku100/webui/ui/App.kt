@@ -10,7 +10,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
@@ -28,6 +30,9 @@ import io.github.nku100.webui.app.canHandleBack
 import io.github.nku100.webui.app.pendingBackDepth
 import io.github.nku100.webui.app.resolveBack
 import io.github.nku100.webui.data.DriverRelease
+import io.github.nku100.webui.platform.DeviceInfo
+import io.github.nku100.webui.platform.HostVisibilityEffect
+import io.github.nku100.webui.platform.readDeviceInfo
 import io.github.nku100.webui.platform.PlatformBackDispatcher
 import io.github.nku100.webui.platform.PlatformKind
 import io.github.nku100.webui.platform.navigationBarBottomPadding
@@ -37,6 +42,7 @@ import io.github.nku100.webui.ui.component.GlassMenuHost
 import io.github.nku100.webui.ui.component.LocalOverlayBackState
 import io.github.nku100.webui.ui.component.OverlayBackState
 import io.github.nku100.webui.ui.component.SearchPanelState
+import io.github.nku100.webui.ui.document.DocumentPage
 import io.github.nku100.webui.ui.navigation.LocalNavigator
 import io.github.nku100.webui.ui.navigation.Route
 import io.github.nku100.webui.ui.navigation.rememberNavigator
@@ -59,7 +65,7 @@ import io.github.nku100.webui.ui.shell.AppShell
 import io.github.nku100.webui.ui.shell.ShellBackState
 import io.github.nku100.webui.ui.theme.AppTheme
 import io.github.nku100.webui.ui.theme.ThemeMode
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun App() {
@@ -74,6 +80,22 @@ fun App(viewModel: AppViewModel) {
     val appsState by container.appsController.state.collectAsState()
     val logsState by container.logsController.state.collectAsState()
     val driversState by container.driversController.state.collectAsState()
+
+    var hostVisible by remember { mutableStateOf(true) }
+    HostVisibilityEffect { visible ->
+        if (visible && !hostVisible) container.moduleController.refreshRoot()
+        hostVisible = visible
+    }
+    val deviceInfo by produceState(DeviceInfo(), viewModel) {
+        withFrameNanos { }
+        value = try {
+            readDeviceInfo()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            DeviceInfo()
+        }
+    }
 
     val navigator = rememberNavigator(Route.Main)
     val catalog = container.driversController.catalog
@@ -197,6 +219,7 @@ fun App(viewModel: AppViewModel) {
                         GlassMenuHost {
                             AppShell(
                                 moduleState = moduleState,
+                                deviceInfo = deviceInfo,
                                 appsState = appsState,
                                 driversState = driversState,
                                 moduleController = container.moduleController,
@@ -223,7 +246,22 @@ fun App(viewModel: AppViewModel) {
                         AboutPage(
                             bottomPadding = navigationBarBottomPadding(),
                             onBack = { navigator.pop() },
-                            moduleAuthor = moduleState.moduleMetadata.author,
+                            metadata = moduleState.moduleMetadata,
+                            visible = hostVisible && navigator.current() == Route.About,
+                            onOpenNotices = { navigator.push(Route.Document("THIRD_PARTY_NOTICES.md")) },
+                            enableBlur = config.enableBlur,
+                        )
+                    }
+                    entry<Route.Document> { key ->
+                        DocumentPage(
+                            path = key.path,
+                            bottomPadding = navigationBarBottomPadding(),
+                            onOpenDocument = { path ->
+                                if (navigator.current() == key && path != key.path) {
+                                    navigator.push(Route.Document(path))
+                                }
+                            },
+                            onBack = { navigator.pop() },
                             enableBlur = config.enableBlur,
                         )
                     }
