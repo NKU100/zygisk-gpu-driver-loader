@@ -57,6 +57,7 @@ import io.github.nku100.webui.ui.util.projectUrl
 import io.github.nku100.webui.ui.animation.about.AboutBackground
 import io.github.nku100.webui.ui.animation.about.AboutBackgroundPainter
 import io.github.nku100.webui.ui.animation.about.isAboutShaderSupported
+import io.github.nku100.webui.ui.screen.BottomTab
 import io.github.nku100.webui.ui.screen.home.forDisplay
 import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
 import io.github.nku100.webui.ui.util.topBarDefaultWindowInsetsPadding
@@ -81,9 +82,7 @@ import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
-import top.yukonga.miuix.kmp.icon.symbol.OuterScreenApps
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -219,7 +218,7 @@ private fun AboutHeader(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = moduleLogo(),
+                imageVector = BottomTab.DRIVERS.icon,
                 contentDescription = null,
                 modifier = Modifier.size(56.dp),
                 tint = Color.White,
@@ -249,8 +248,6 @@ private fun AboutHeader(
         }
     }
 }
-
-private fun moduleLogo() = MiuixIcons.Symbol.OuterScreenApps.toImageVector(weight = SymbolWeights.Max)
 
 private fun Modifier.fadeHeader(progress: () -> Float) = graphicsLayer {
     val fraction = progress()

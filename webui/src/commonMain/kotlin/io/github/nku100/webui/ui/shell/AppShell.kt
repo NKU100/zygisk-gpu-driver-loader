@@ -83,13 +83,14 @@ fun AppShell(
     shellBackState: ShellBackState,
 ) {
     val config = moduleState.config
-    val targetAppCount = remember(moduleState.configReady, appsState.packages, appsState.targetPackages) {
-        if (moduleState.configReady) appsState.installedTargetCount else null
+    val targetAppCount = remember(appsState.packages, appsState.targetPackages) {
+        appsState.installedTargetCount
     }
     fun badgeCount(index: Int): Int? {
-        if (!config.enableNavigationBadge) return null
+        if (!moduleState.configReady || !config.enableNavigationBadge) return null
         return when (BottomTab.entries[index]) {
             BottomTab.APPS -> targetAppCount
+            BottomTab.DRIVERS -> driversState.installedDriverCount
             else -> null
         }
     }

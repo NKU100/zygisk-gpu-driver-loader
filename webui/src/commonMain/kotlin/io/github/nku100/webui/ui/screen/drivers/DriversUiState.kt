@@ -69,6 +69,11 @@ data class DriversUiState(
     val sourceActionError: DriverSourceActionError? = null,
 ) {
     val showEmptyState: Boolean get() = listStatus == DriverListStatus.FRESH && drivers.isEmpty()
+    val installedDriverCount: Int?
+        get() = when (listStatus) {
+            DriverListStatus.FRESH, DriverListStatus.REFRESHING -> drivers.size
+            else -> null
+        }
     val canRetryList: Boolean get() = listStatus == DriverListStatus.UNAVAILABLE || listStatus == DriverListStatus.STALE
 
     fun isBound(driverId: String, config: ModuleConfig): Boolean =

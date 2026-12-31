@@ -22,7 +22,7 @@ data class ModuleConfig(
     val enableMonet: Boolean = false,
     /** Scale all Miuix UI dimensions and text, from 80% to 110%. */
     val pageScale: Float = 1f,
-    /** Show the selected target app count on the Apps tab. */
+    /** Show enabled app and imported driver counts on their navigation tabs. */
     val enableNavigationBadge: Boolean = true,
     /** Enable blur effects */
     val enableBlur: Boolean = true,
