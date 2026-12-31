@@ -3,6 +3,10 @@ package io.github.nku100.webui.ui.document
 import io.github.nku100.webui.ui.util.projectUrl
 import io.github.nku100.webui.ui.util.webUrl
 
+internal const val DRIVER_GUIDE_PATH = "docs/gpu-driver-guide.md"
+
+private val pinnedLicense = Regex("""https://github\.com/([^/]+/[^/]+)/blob/[a-f0-9]{40}/LICENSE""")
+
 internal sealed interface DocumentLink {
     data class Local(val path: String) : DocumentLink
     data class External(val url: String) : DocumentLink
@@ -11,6 +15,15 @@ internal sealed interface DocumentLink {
 internal fun resolveDocumentLink(source: String, link: String, repository: String = ""): DocumentLink? {
     val raw = link.trim()
     if (raw.isEmpty() || raw.length > 2048 || raw.any { it <= ' ' || it == '\\' }) return null
+    // The submodule texts exist in release packages, but not under LICENSES/ on GitHub.
+    if (source == "THIRD_PARTY_NOTICES.md") {
+        val bundled = when (pinnedLicense.matchEntire(raw)?.groupValues?.get(1)) {
+            "NKU100/libadrenotools" -> "LICENSES/libadrenotools.txt"
+            "bylaws/liblinkernsbypass" -> "LICENSES/linkernsbypass.txt"
+            else -> null
+        }
+        if (bundled != null && bundled in offlineDocumentPaths) return DocumentLink.Local(bundled)
+    }
     webUrl(raw)?.let { return DocumentLink.External(it) }
     if (':' in raw) return null
     val path = raw.substringBefore('#').substringBefore('?')
@@ -29,7 +42,7 @@ internal fun resolveDocumentLink(source: String, link: String, repository: Strin
     if (resolved == source) return null
     if (resolved in offlineDocumentPaths) return DocumentLink.Local(resolved)
 
-    // A downstream guide can link to other repository pages without bundling the entire docs tree.
+    // Follow unbundled guide links in the same repository directory.
     if (!source.startsWith("docs/") || !resolved.endsWith(".md") ||
         !resolved.all { it.isLetterOrDigit() || it in "/.-_" }
     ) return null

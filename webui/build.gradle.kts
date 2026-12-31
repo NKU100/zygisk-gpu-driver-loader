@@ -94,15 +94,14 @@ kotlin {
     }
 }
 
-val offlineDocumentFiles = rootProject.fileTree(rootProject.projectDir) {
-    include("THIRD_PARTY_NOTICES.md", "LICENSE", "LICENSES/**/*.txt")
-}
-val offlineDocumentPaths = offlineDocumentFiles.files.map { it.relativeTo(rootDir).invariantSeparatorsPath }.sorted()
 val offlineDocumentDirectory = layout.buildDirectory.dir("generated/composeResources/commonMain")
+val licenseDocuments = rootProject.tasks.named("collectLicenseDocuments")
+val driverGuide = rootProject.layout.projectDirectory.file("docs/gpu-driver-guide.md")
 val generateOfflineDocuments = tasks.register<Sync>("generateOfflineDocuments") {
     // customDirectory replaces the default source directory, so stage both in the same tree.
     from(layout.projectDirectory.dir("src/commonMain/composeResources"))
-    from(offlineDocumentFiles) { into("files") }
+    from(licenseDocuments) { into("files") }
+    from(driverGuide) { into("files/docs") }
     into(offlineDocumentDirectory)
 }
 compose.resources {
@@ -112,13 +111,16 @@ compose.resources {
     )
 }
 val generateOfflineDocumentIndex = tasks.register("generateOfflineDocumentIndex") {
-    inputs.property("documentPaths", offlineDocumentPaths)
+    val documents = generateOfflineDocuments.map { offlineDocumentDirectory.get().dir("files") }
+    inputs.dir(documents).withPathSensitivity(PathSensitivity.RELATIVE)
     val outputDirectory = layout.buildDirectory.dir("generated/offlineDocumentIndex/commonMain/kotlin")
     outputs.dir(outputDirectory)
     doLast {
-        val paths = inputs.properties["documentPaths"] as List<*>
+        val root = documents.get().asFile
+        val paths = root.walkTopDown().filter { it.isFile }
+            .map { it.relativeTo(root).invariantSeparatorsPath }.sorted()
         val literals = paths.joinToString(",\n") { path ->
-            val escaped = path.toString().replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
+            val escaped = path.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
             "    \"$escaped\""
         }
         val target = outputDirectory.get().file("io/github/nku100/webui/ui/document/GeneratedDocumentPaths.kt").asFile

@@ -10,6 +10,18 @@ plugins {
 
 apply(from = "module.gradle.kts")
 
+// The module ZIP and the offline reader must ship the same upstream license texts.
+tasks.register<Sync>("collectLicenseDocuments") {
+    from(layout.projectDirectory.file("LICENSE"), layout.projectDirectory.file("THIRD_PARTY_NOTICES.md"))
+    val adreno = layout.projectDirectory.dir("module/src/main/cpp/external/libadrenotools")
+    into("LICENSES") {
+        from(layout.projectDirectory.dir("LICENSES"))
+        from(adreno.file("LICENSE")) { rename { "libadrenotools.txt" } }
+        from(adreno.file("lib/linkernsbypass/LICENSE")) { rename { "linkernsbypass.txt" } }
+    }
+    into(layout.buildDirectory.dir("licenseDocuments"))
+}
+
 // Native and preview log tag. Falls back to moduleId when moduleName has no ASCII letters or digits.
 val moduleLogTag by extra(
     (extra["moduleName"] as String).filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
