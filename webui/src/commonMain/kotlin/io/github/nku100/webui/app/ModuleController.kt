@@ -159,9 +159,6 @@ class ModuleController(
     fun setEnableFloatingBottomBar(enabled: Boolean) =
         updateConfig { copy(enableFloatingBottomBar = enabled) }
 
-    fun setEnableFloatingBottomBarBlur(enabled: Boolean) =
-        updateConfig { copy(enableFloatingBottomBarBlur = enabled) }
-
     fun toggleTargetPackage(packageName: String, enabled: Boolean) =
         updateConfig { withTargetPackageEnabled(packageName, enabled) }
 

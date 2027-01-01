@@ -29,6 +29,10 @@ enum class ThemeMode {
 @Composable
 expect fun isSystemDarkTheme(): Boolean
 
+@Composable
+internal fun ThemeMode.usesDarkColors(): Boolean =
+    this == ThemeMode.DARK || (this == ThemeMode.FOLLOW_SYSTEM && isSystemDarkTheme())
+
 /**
  * Shared Miuix theme with optional system dynamic colors.
  */
@@ -39,11 +43,7 @@ fun AppTheme(
     pageScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
-    val isDark = when (themeMode) {
-        ThemeMode.FOLLOW_SYSTEM -> isSystemDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
+    val isDark = themeMode.usesDarkColors()
 
     val hostSeedColor = if (enableMonet) rememberHostThemeSeedColor() else null
     val defaultDarkColors = darkColorScheme()
