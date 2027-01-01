@@ -80,9 +80,11 @@ internal fun CatalogProblemDialog(problem: CatalogProblem?, backdrop: LayerBackd
     if (problem != null) last = problem
     val content = last?.message(dialog = true) ?: return
     val message by rememberUpdatedState(content.summary)
-    OverlayBackHandler(enabled = problem != null, onBack = onDismiss)
+    // WebUI resources initially return empty strings. The overlay can retain that first title.
+    val show = problem != null && content.title.isNotBlank() && content.summary.isNotBlank()
+    OverlayBackHandler(enabled = show, onBack = onDismiss)
     GlassDialog(
-        show = problem != null,
+        show = show,
         backdrop = backdrop,
         title = content.title,
         modifier = Modifier.dialogInsetsPadding(),
