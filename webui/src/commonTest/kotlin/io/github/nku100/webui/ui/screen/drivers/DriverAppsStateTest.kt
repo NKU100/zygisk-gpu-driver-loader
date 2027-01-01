@@ -47,6 +47,48 @@ class DriverAppsStateTest {
     }
 
     @Test
+    fun menuDiscardImmediatelyRestoresSavedSelectionsAndClearsModifiedFilter() = runTest {
+        val editor = DriverAppsEditor(DriverAppsDraft.create(currentDriver, packages, config()), this) {
+            error("Discarding must not save")
+        }
+        editor.toggle("com.example.off")
+        editor.toggle("com.example.on")
+        editor.onlyModified = true
+        assertEquals(2, editor.draft.modifiedCount)
+
+        editor.discard()
+        assertNull(editor.dialog)
+        assertFalse(editor.draft.hasChanges)
+        assertFalse(editor.onlyModified)
+        assertEquals(config(), editor.draft.applyTo(config()))
+    }
+
+    @Test
+    fun backDiscardOnlyExitsOnceAndNeverDiscardsACancelledDraft() = runTest {
+        val editor = DriverAppsEditor(DriverAppsDraft.create(currentDriver, packages, config()), this) {
+            error("Discarding must not save")
+        }
+        var exits = 0
+        editor.toggle("com.example.partial")
+        val draft = editor.draft
+        editor.requestExitConfirmation()
+        editor.toggle("com.example.on")
+        editor.save()
+        editor.discard()
+        assertEquals(DriverAppsDialog.DISCARD_AND_EXIT, editor.dialog)
+        editor.dismissDialog()
+        editor.confirmDialog { exits++ }
+        assertEquals(0, exits)
+        assertEquals(draft, editor.draft)
+
+        editor.requestExitConfirmation()
+        editor.confirmDialog { exits++ }
+        editor.confirmDialog { exits++ }
+        assertNull(editor.dialog)
+        assertEquals(1, exits)
+    }
+
+    @Test
     fun savingFreezesEditsAndFailureAllowsRetryOfTheSameDraft() = runTest {
         val result = CompletableDeferred<DriverAppsSaveResult>()
         val writes = mutableListOf<DriverAppsDraft>()
@@ -62,6 +104,7 @@ class DriverAppsStateTest {
         editor.save()
         editor.toggle("com.example.off")
         editor.discard()
+        assertNull(editor.dialog)
         editor.save()
         yield()
         assertEquals(listOf(snapshot), writes)
@@ -111,7 +154,9 @@ class DriverAppsStateTest {
 
         assertEquals(original, editor.draft)
         assertEquals(DriverAppsSaveResult.Conflict(latest), editor.saveResult)
-        editor.reviewChanges()
+        assertEquals(DriverAppsDialog.REVIEW, editor.dialog)
+        editor.confirmDialog { error("Review must stay on the page") }
+        assertNull(editor.dialog)
         assertEquals(1, writes)
         assertNull(editor.saveResult)
         assertEquals(1, editor.draft.modifiedCount)
@@ -136,7 +181,10 @@ class DriverAppsStateTest {
         val editor = DriverAppsEditor(original, this) { DriverAppsSaveResult.Conflict(latest) }
         editor.save()
         yield()
-        editor.dismissFailure()
+        editor.requestExitConfirmation()
+        assertEquals(DriverAppsDialog.REVIEW, editor.dialog)
+        editor.dismissDialog()
+        assertNull(editor.dialog)
         assertEquals(original, editor.draft)
         assertNull(editor.saveResult)
         assertFailsWith<ConfigConflict> { editor.draft.applyTo(latest) }

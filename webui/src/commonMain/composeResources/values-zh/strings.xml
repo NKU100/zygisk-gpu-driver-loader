@@ -128,6 +128,7 @@
     <string name="driver_apps_unconfigured">未配置</string>
     <string name="driver_apps_show_modified">仅显示已修改</string>
     <string name="driver_apps_discard_all">放弃全部修改</string>
+    <string name="driver_apps_discard">放弃修改</string>
     <string name="driver_apps_no_matches">没有匹配的应用。</string>
     <string name="driver_apps_config_load_failed">无法读取模块配置</string>
     <string name="driver_apps_conflict_title">应用配置已更改</string>

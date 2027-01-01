@@ -435,23 +435,13 @@ internal fun DriverTextActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    destructive: Boolean = false,
 ) {
     MiuixTextButton(
         text = text,
         modifier = modifier,
         onClick = onClick,
         enabled = enabled,
-        colors = if (destructive) {
-            MiuixButtonDefaults.textButtonColors(
-                color = colorScheme.errorContainer,
-                disabledColor = colorScheme.surfaceContainer,
-                textColor = colorScheme.onErrorContainer,
-                disabledTextColor = colorScheme.onSurfaceVariantSummary,
-            )
-        } else {
-            MiuixButtonDefaults.textButtonColors()
-        },
+        colors = MiuixButtonDefaults.textButtonColors(),
     )
 }
 
