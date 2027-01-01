@@ -55,11 +55,10 @@ import io.github.nku100.webui.data.DriverImportSourceKind
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.sanitized
 import io.github.nku100.webui.generated.resources.*
-import io.github.nku100.webui.platform.isAndroidPlatform
-import io.github.nku100.webui.platform.navigationBarBottomPadding
 import io.github.nku100.webui.ui.component.AppStatusTag
 import io.github.nku100.webui.ui.component.GlassMenuButton
 import io.github.nku100.webui.ui.component.OverlayBackHandler
+import io.github.nku100.webui.ui.util.dialogInsetsPadding
 import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
 import io.github.nku100.webui.ui.util.rememberGlassTopAppBarBandBrush
 import io.github.nku100.webui.ui.util.topBarDefaultWindowInsetsPadding
@@ -382,7 +381,7 @@ private fun DriverDeleteDialog(
     GlassDialog(
         show = driver != null,
         backdrop = backdrop,
-        modifier = if (isAndroidPlatform) Modifier else Modifier.padding(bottom = navigationBarBottomPadding()),
+        modifier = Modifier.dialogInsetsPadding(),
         title = stringResource(Res.string.driver_uninstall_title),
         onDismissRequest = onDismiss,
     ) {
