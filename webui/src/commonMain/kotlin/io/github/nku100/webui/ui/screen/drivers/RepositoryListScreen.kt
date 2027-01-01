@@ -83,8 +83,6 @@ import io.github.nku100.webui.generated.resources.repo_list_remove
 import io.github.nku100.webui.generated.resources.repo_list_remove_confirm
 import io.github.nku100.webui.generated.resources.repo_list_remove_notice
 import io.github.nku100.webui.generated.resources.repo_list_stars
-import io.github.nku100.webui.platform.isAndroidPlatform
-import io.github.nku100.webui.platform.navigationBarBottomPadding
 import io.github.nku100.webui.platform.releaseDate
 import io.github.nku100.webui.ui.component.EditableInputField
 import io.github.nku100.webui.ui.component.GlassMenuButton
@@ -92,6 +90,7 @@ import io.github.nku100.webui.ui.component.OverlayBackHandler
 import io.github.nku100.webui.ui.component.StatusTag
 import io.github.nku100.webui.ui.component.hideEditableInput
 import io.github.nku100.webui.ui.component.readEditableInputValue
+import io.github.nku100.webui.ui.util.dialogInsetsPadding
 import io.github.nku100.webui.ui.util.glassListScroll
 import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
 import io.github.nku100.webui.ui.util.rememberGlassTopAppBarBandBrush
@@ -416,7 +415,7 @@ private fun RepositoryEditor(
         backdrop = backdrop,
         title = stringResource(title),
         insideMargin = if (mode == Edit.ADD) margin else margin.copy(width = 0.dp),
-        modifier = if (isAndroidPlatform) Modifier else Modifier.padding(bottom = navigationBarBottomPadding()),
+        modifier = Modifier.dialogInsetsPadding(),
         onDismissRequest = ::close,
         onDismissFinished = { if (latest == null) retained = null },
     ) {

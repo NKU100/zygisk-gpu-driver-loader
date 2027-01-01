@@ -3,19 +3,27 @@ package io.github.nku100.webui.ui.screen.drivers
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.retain.retain
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.nku100.webui.app.AppsState
 import io.github.nku100.webui.app.ModuleState
 import io.github.nku100.webui.data.DriverInfo
@@ -25,25 +33,29 @@ import io.github.nku100.webui.generated.resources.cancel
 import io.github.nku100.webui.generated.resources.driver_apps_config_load_failed
 import io.github.nku100.webui.generated.resources.driver_apps_conflict_message
 import io.github.nku100.webui.generated.resources.driver_apps_conflict_title
-import io.github.nku100.webui.generated.resources.driver_apps_discard_all
+import io.github.nku100.webui.generated.resources.driver_apps_discard
 import io.github.nku100.webui.generated.resources.driver_apps_driver_unavailable
+import io.github.nku100.webui.generated.resources.driver_apps_retry
 import io.github.nku100.webui.generated.resources.driver_apps_review
 import io.github.nku100.webui.generated.resources.driver_apps_save_failed
 import io.github.nku100.webui.generated.resources.driver_apps_unsaved_message
 import io.github.nku100.webui.generated.resources.driver_apps_unsaved_title
-import io.github.nku100.webui.generated.resources.driver_apps_retry
 import io.github.nku100.webui.generated.resources.loading
 import io.github.nku100.webui.generated.resources.root_list_failed
 import io.github.nku100.webui.platform.PlatformBridge
 import io.github.nku100.webui.platform.navigationBarBottomPadding
 import io.github.nku100.webui.ui.component.OverlayBackHandler
 import io.github.nku100.webui.ui.component.SearchPanelPhase
+import io.github.nku100.webui.ui.util.dialogInsetsPadding
+import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
 import kotlinx.coroutines.CoroutineScope
 import org.jetbrains.compose.resources.stringResource
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
-import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 
 @Composable
 internal fun DriverAppsRoute(
@@ -101,7 +113,7 @@ internal fun DriverAppsRoute(
     val failureMessage = stringResource(Res.string.driver_apps_save_failed)
     val unavailableMessage = stringResource(Res.string.driver_apps_driver_unavailable)
     val result = editor.saveResult
-    val conflict = result is DriverAppsSaveResult.Conflict
+    val blurBackdrop = rememberDefaultBlurBackdrop(moduleState.config.enableBlur)
     LaunchedEffect(result) {
         when (result) {
             DriverAppsSaveResult.Saved -> onBack()
@@ -115,23 +127,19 @@ internal fun DriverAppsRoute(
         }
     }
 
-    fun dismissDialog() {
-        if (conflict) editor.dismissFailure() else editor.showExitConfirm = false
-    }
-
     fun requestExit() {
         if (editor.saving) return
         if (editor.draft.hasChanges) {
-            editor.showExitConfirm = true
+            editor.requestExitConfirmation()
         } else {
             onBack()
         }
     }
 
-    OverlayBackHandler(enabled = editor.saving || conflict || editor.showExitConfirm || searchOpen || editor.draft.hasChanges) {
+    OverlayBackHandler(enabled = editor.saving || editor.dialog != null || searchOpen || editor.draft.hasChanges) {
         when {
             editor.saving -> Unit
-            conflict || editor.showExitConfirm -> dismissDialog()
+            editor.dialog != null -> editor.dismissDialog()
             searchOpen -> searchPanel.collapse()
             else -> requestExit()
         }
@@ -156,6 +164,7 @@ internal fun DriverAppsRoute(
                 searchPanel = searchPanel,
                 bottomPadding = navigationBarBottomPadding(),
                 enableBlur = moduleState.config.enableBlur,
+                blurBackdrop = blurBackdrop,
                 onBack = ::requestExit,
                 onQueryChange = { editor.query = it },
                 onSortConfigChange = { editor.sortConfig = it },
@@ -166,46 +175,64 @@ internal fun DriverAppsRoute(
                 onSave = editor::save,
             )
 
-            if (conflict || editor.showExitConfirm) {
-                OverlayDialog(
-                    title = stringResource(
-                        if (conflict) Res.string.driver_apps_conflict_title else Res.string.driver_apps_unsaved_title,
-                    ),
-                    show = true,
-                    onDismissRequest = ::dismissDialog,
+            DriverAppsConfirmationDialog(
+                dialog = editor.dialog,
+                backdrop = blurBackdrop,
+                onDismiss = editor::dismissDialog,
+                onConfirm = { editor.confirmDialog(onBack) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DriverAppsConfirmationDialog(
+    dialog: DriverAppsDialog?,
+    backdrop: LayerBackdrop?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    var retained by remember { mutableStateOf<DriverAppsDialog?>(null) }
+    if (dialog != null) SideEffect { retained = dialog }
+    val mode = dialog ?: retained ?: return
+    val review = mode == DriverAppsDialog.REVIEW
+    val current by rememberUpdatedState(dialog)
+    OverlayBackHandler(enabled = dialog != null, onBack = onDismiss)
+    GlassDialog(
+        show = dialog != null,
+        backdrop = backdrop,
+        modifier = Modifier.dialogInsetsPadding(),
+        title = stringResource(
+            if (review) Res.string.driver_apps_conflict_title else Res.string.driver_apps_unsaved_title,
+        ),
+        onDismissRequest = onDismiss,
+        onDismissFinished = { if (current == null) retained = null },
+    ) {
+        Column {
+            Text(
+                text = stringResource(
+                    if (review) Res.string.driver_apps_conflict_message else Res.string.driver_apps_unsaved_message,
+                ),
+                modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                GlassDialogButton(
+                    modifier = Modifier.weight(1f)
+                        .testTag(if (review) "driver-apps-review-cancel" else "driver-apps-discard-cancel"),
+                    onClick = onDismiss,
                 ) {
-                    OverlayBackHandler(onBack = ::dismissDialog)
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = stringResource(
-                                if (conflict) Res.string.driver_apps_conflict_message else Res.string.driver_apps_unsaved_message,
-                            ),
-                            color = colorScheme.onSurface,
-                            fontSize = 14.sp,
-                        )
-                        DriverTextActionButton(
-                            text = stringResource(
-                                if (conflict) Res.string.driver_apps_review else Res.string.driver_apps_discard_all,
-                            ),
-                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
-                                .testTag(if (conflict) "driver-apps-review" else "driver-apps-discard-confirm"),
-                            onClick = {
-                                if (conflict) {
-                                    editor.reviewChanges()
-                                } else {
-                                    editor.showExitConfirm = false
-                                    onBack()
-                                }
-                            },
-                            destructive = !conflict,
-                        )
-                        DriverTextActionButton(
-                            text = stringResource(Res.string.cancel),
-                            modifier = Modifier.fillMaxWidth()
-                                .testTag(if (conflict) "driver-apps-review-cancel" else "driver-apps-discard-cancel"),
-                            onClick = ::dismissDialog,
-                        )
-                    }
+                    Text(stringResource(Res.string.cancel))
+                }
+                GlassDialogButton(
+                    modifier = Modifier.weight(1f)
+                        .testTag(if (review) "driver-apps-review" else "driver-apps-discard-confirm"),
+                    role = GlassDialogButtonRole.Primary,
+                    onClick = onConfirm,
+                ) {
+                    Text(stringResource(if (review) Res.string.driver_apps_review else Res.string.driver_apps_discard))
                 }
             }
         }

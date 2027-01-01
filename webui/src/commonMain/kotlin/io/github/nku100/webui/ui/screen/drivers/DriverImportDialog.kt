@@ -49,9 +49,8 @@ import io.github.nku100.webui.generated.resources.driver_import_phase_reading
 import io.github.nku100.webui.generated.resources.driver_import_phase_saving
 import io.github.nku100.webui.generated.resources.driver_import_success_title
 import io.github.nku100.webui.generated.resources.ok
-import io.github.nku100.webui.platform.isAndroidPlatform
-import io.github.nku100.webui.platform.navigationBarBottomPadding
 import io.github.nku100.webui.ui.component.OverlayBackHandler
+import io.github.nku100.webui.ui.util.dialogInsetsPadding
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -81,7 +80,7 @@ internal fun DriverImportDialog(
     GlassDialog(
         show = state != null,
         backdrop = backdrop,
-        modifier = if (isAndroidPlatform) Modifier else Modifier.padding(bottom = navigationBarBottomPadding()),
+        modifier = Modifier.dialogInsetsPadding(),
         onDismissRequest = {},
         onDismissFinished = { if (latest == null) retained = null },
     ) {

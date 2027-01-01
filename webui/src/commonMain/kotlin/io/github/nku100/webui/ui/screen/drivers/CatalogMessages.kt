@@ -29,10 +29,9 @@ import io.github.nku100.webui.generated.resources.repo_load_failed
 import io.github.nku100.webui.generated.resources.repo_load_message
 import io.github.nku100.webui.generated.resources.repo_load_retry
 import io.github.nku100.webui.platform.PlatformBridge
-import io.github.nku100.webui.platform.isAndroidPlatform
 import io.github.nku100.webui.platform.localTimestamp
-import io.github.nku100.webui.platform.navigationBarBottomPadding
 import io.github.nku100.webui.ui.component.OverlayBackHandler
+import io.github.nku100.webui.ui.util.dialogInsetsPadding
 import org.jetbrains.compose.resources.stringResource
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
@@ -81,12 +80,14 @@ internal fun CatalogProblemDialog(problem: CatalogProblem?, backdrop: LayerBackd
     if (problem != null) last = problem
     val content = last?.message(dialog = true) ?: return
     val message by rememberUpdatedState(content.summary)
-    OverlayBackHandler(enabled = problem != null, onBack = onDismiss)
+    // WebUI resources initially return empty strings. The overlay can retain that first title.
+    val show = problem != null && content.title.isNotBlank() && content.summary.isNotBlank()
+    OverlayBackHandler(enabled = show, onBack = onDismiss)
     GlassDialog(
-        show = problem != null,
+        show = show,
         backdrop = backdrop,
         title = content.title,
-        modifier = if (isAndroidPlatform) Modifier else Modifier.padding(bottom = navigationBarBottomPadding()),
+        modifier = Modifier.dialogInsetsPadding(),
         onDismissRequest = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {

@@ -81,7 +81,6 @@ import io.github.nku100.webui.ui.component.SearchTriggerButton
 import io.github.nku100.webui.ui.component.StatusTag
 import io.github.nku100.webui.ui.component.rememberSearchBarTopPadding
 import io.github.nku100.webui.ui.util.glassListScroll
-import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
 import io.github.nku100.webui.ui.util.rememberGlassTopAppBarBandBrush
 import io.github.nku100.webui.ui.util.topBarDefaultWindowInsetsPadding
 import io.github.nku100.webui.ui.util.topBarInsetsPadding
@@ -128,6 +127,7 @@ fun DriverAppsPage(
     searchPanel: SearchPanelState,
     bottomPadding: Dp,
     enableBlur: Boolean,
+    blurBackdrop: LayerBackdrop?,
     onBack: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSortConfigChange: (AppSortConfig) -> Unit,
@@ -138,7 +138,6 @@ fun DriverAppsPage(
     onSave: () -> Unit,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
-    val blurBackdrop = rememberDefaultBlurBackdrop(enableBlur)
     val showTopBar = searchPanel.phase == SearchPanelPhase.Collapsed ||
         searchPanel.phase == SearchPanelPhase.Collapsing
     val dynamicTopPadding = rememberSearchBarTopPadding(scrollBehavior)

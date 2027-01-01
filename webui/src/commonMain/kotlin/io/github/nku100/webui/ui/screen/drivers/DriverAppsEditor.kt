@@ -8,6 +8,8 @@ import io.github.nku100.webui.ui.component.SearchPanelState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
+internal enum class DriverAppsDialog { DISCARD_AND_EXIT, REVIEW }
+
 internal class DriverAppsEditor(
     initialDraft: DriverAppsDraft,
     private val scope: CoroutineScope,
@@ -24,22 +26,50 @@ internal class DriverAppsEditor(
     var sortConfig by mutableStateOf(AppSortConfig())
     var showSystemApps by mutableStateOf(false)
     var onlyModified by mutableStateOf(false)
-    var showExitConfirm by mutableStateOf(false)
+    private var showExitConfirm by mutableStateOf(false)
+    val dialog: DriverAppsDialog?
+        get() = when {
+            saveResult is DriverAppsSaveResult.Conflict -> DriverAppsDialog.REVIEW
+            showExitConfirm -> DriverAppsDialog.DISCARD_AND_EXIT
+            else -> null
+        }
+    private val canResolveDraft: Boolean
+        get() = draft.hasChanges && !saving && saveResult == null && !showExitConfirm
 
     fun toggle(packageName: String) {
-        if (saving) return
+        if (saving || dialog != null) return
         draft = draft.toggle(packageName)
         if (!draft.hasChanges) onlyModified = false
     }
 
     fun discard() {
-        if (saving) return
+        if (!canResolveDraft) return
         draft = draft.reset()
         onlyModified = false
     }
 
+    fun requestExitConfirmation() {
+        if (canResolveDraft) showExitConfirm = true
+    }
+
+    fun dismissDialog() {
+        showExitConfirm = false
+        if (saveResult is DriverAppsSaveResult.Conflict) dismissFailure()
+    }
+
+    fun confirmDialog(onExit: () -> Unit) {
+        when (dialog) {
+            DriverAppsDialog.REVIEW -> reviewChanges()
+            DriverAppsDialog.DISCARD_AND_EXIT -> {
+                showExitConfirm = false
+                onExit()
+            }
+            null -> Unit
+        }
+    }
+
     fun save() {
-        if (saving || saveResult != null || !draft.hasChanges) return
+        if (!canResolveDraft) return
         val snapshot = draft
         saving = true
         scope.launch {
@@ -55,7 +85,7 @@ internal class DriverAppsEditor(
         if (!saving) saveResult = null
     }
 
-    fun reviewChanges() {
+    private fun reviewChanges() {
         val conflict = saveResult as? DriverAppsSaveResult.Conflict ?: return
         draft = draft.reviewedAgainst(conflict.latest)
         onlyModified = draft.hasChanges

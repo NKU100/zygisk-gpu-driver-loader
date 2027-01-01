@@ -21,12 +21,14 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,11 +55,10 @@ import io.github.nku100.webui.data.DriverImportSourceKind
 import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.sanitized
 import io.github.nku100.webui.generated.resources.*
-import io.github.nku100.webui.platform.isAndroidPlatform
-import io.github.nku100.webui.platform.navigationBarBottomPadding
 import io.github.nku100.webui.ui.component.AppStatusTag
 import io.github.nku100.webui.ui.component.GlassMenuButton
 import io.github.nku100.webui.ui.component.OverlayBackHandler
+import io.github.nku100.webui.ui.util.dialogInsetsPadding
 import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
 import io.github.nku100.webui.ui.util.rememberGlassTopAppBarBandBrush
 import io.github.nku100.webui.ui.util.topBarDefaultWindowInsetsPadding
@@ -119,6 +120,16 @@ fun DriversPage(
     }
     val sortedDrivers = remember(state.drivers, bindingCounts, state.sortConfig) {
         sortDrivers(state.drivers, bindingCounts, state.sortConfig)
+    }
+    val listState = rememberLazyListState()
+    val firstDriverId = sortedDrivers.firstOrNull()?.driverId
+    var previousFirstDriverId by remember { mutableStateOf(firstDriverId) }
+    SideEffect {
+        // At the top, stay aligned with the app bar instead of following the old first driver's key.
+        if (previousFirstDriverId != firstDriverId && !listState.canScrollBackward) {
+            listState.requestScrollToItem(0)
+        }
+        previousFirstDriverId = firstDriverId
     }
 
     LaunchedEffect(isActive) {
@@ -246,6 +257,7 @@ fun DriversPage(
                         .scrollEndHaptic()
                         .overScrollVertical()
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    state = listState,
                     contentPadding = contentPadding,
                     verticalArrangement = if (sortedDrivers.isEmpty()) Arrangement.Center else Arrangement.Top,
                     overscrollEffect = null,
@@ -369,7 +381,7 @@ private fun DriverDeleteDialog(
     GlassDialog(
         show = driver != null,
         backdrop = backdrop,
-        modifier = if (isAndroidPlatform) Modifier else Modifier.padding(bottom = navigationBarBottomPadding()),
+        modifier = Modifier.dialogInsetsPadding(),
         title = stringResource(Res.string.driver_uninstall_title),
         onDismissRequest = onDismiss,
     ) {
@@ -423,23 +435,13 @@ internal fun DriverTextActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    destructive: Boolean = false,
 ) {
     MiuixTextButton(
         text = text,
         modifier = modifier,
         onClick = onClick,
         enabled = enabled,
-        colors = if (destructive) {
-            MiuixButtonDefaults.textButtonColors(
-                color = colorScheme.errorContainer,
-                disabledColor = colorScheme.surfaceContainer,
-                textColor = colorScheme.onErrorContainer,
-                disabledTextColor = colorScheme.onSurfaceVariantSummary,
-            )
-        } else {
-            MiuixButtonDefaults.textButtonColors()
-        },
+        colors = MiuixButtonDefaults.textButtonColors(),
     )
 }
 
