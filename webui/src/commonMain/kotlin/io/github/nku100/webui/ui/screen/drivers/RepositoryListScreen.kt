@@ -230,6 +230,7 @@ private fun RepositoryCard(repository: String, row: ReleaseState, imported: Int,
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
         onClick = onOpen,
+        showIndication = true,
         insideMargin = PaddingValues(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

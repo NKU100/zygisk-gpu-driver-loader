@@ -353,11 +353,13 @@ private fun DriverReleaseCard(
         else -> 0.9f
     }
     val downloadTint = colorScheme.onSurface.copy(alpha = downloadIconAlpha)
+    val inset = Modifier.padding(horizontal = 16.dp)
+    val hasSummary = summary.text.isNotBlank()
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
-        insideMargin = PaddingValues(16.dp),
+        insideMargin = PaddingValues(vertical = 16.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(inset.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 release.title, modifier = Modifier.weight(1f), fontSize = 16.sp, lineHeight = 21.sp,
                 fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -368,7 +370,7 @@ private fun DriverReleaseCard(
             )
         }
         Row(
-            Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            inset.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(release.tag, Modifier.weight(1f, fill = false), color = secondary, fontSize = 12.sp)
@@ -381,11 +383,17 @@ private fun DriverReleaseCard(
                 )
             }
         }
-        if (summary.text.isNotBlank()) ReleasePreview(summary, onNotes)
-        HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp))
+        if (hasSummary) {
+            ReleasePreview(
+                summary,
+                Modifier.fillMaxWidth().clickable(onClick = onNotes)
+                    .then(inset).padding(top = 10.dp, bottom = 12.dp),
+            )
+        }
+        HorizontalDivider(inset.padding(top = if (hasSummary) 0.dp else 12.dp, bottom = 4.dp))
         release.assets.forEach { file ->
             Row(
-                Modifier.fillMaxWidth().padding(top = 10.dp),
+                inset.fillMaxWidth().padding(top = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -417,9 +425,9 @@ private fun DriverReleaseCard(
 }
 
 @Composable
-private fun ReleasePreview(summary: ReleaseSummaryResult, onClick: () -> Unit) {
+private fun ReleasePreview(summary: ReleaseSummaryResult, modifier: Modifier) {
     var overflow by remember(summary) { mutableStateOf(summary.isTruncated) }
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(top = 10.dp)) {
+    Column(modifier) {
         val fade = if (!overflow) Modifier else Modifier
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithCache {
