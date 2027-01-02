@@ -59,14 +59,14 @@ internal object DriverIcons {
 
     val SelectApps = icon("SelectApps") {
         outline(1.65f) {
-            roundedSquare(3.25f, 3.25f, 6.55f, 2f)
-            roundedSquare(14.15f, 3.25f, 6.55f, 2f)
-            roundedSquare(3.25f, 14.15f, 6.55f, 2f)
+            roundedSquare(3.5f, 3.5f, 6.8f, 2f)
+            roundedSquare(13.7f, 3.5f, 6.8f, 2f)
+            roundedSquare(3.5f, 13.7f, 6.8f, 2f)
         }
         outline(1.95f) {
-            moveTo(13.55f, 17.94f)
-            lineTo(16.39f, 20.65f)
-            lineTo(21.62f, 14.86f)
+            moveTo(13.85f, 17.55f)
+            lineTo(16.18f, 19.88f)
+            lineTo(20.35f, 14.75f)
         }
     }
 
