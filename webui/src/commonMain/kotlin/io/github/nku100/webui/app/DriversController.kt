@@ -296,17 +296,17 @@ class DriversController internal constructor(
     private suspend fun refreshDriverList(): Boolean {
         // The initial load can still be in flight when an import or deletion starts a newer read.
         val requestId = ++listRequestId
-        try {
-            val installed = listInstalled()
-            if (requestId != listRequestId) return false
-            _state.update { it.withVerifiedList(installed) }
-            return true
+        val installed = try {
+            listInstalled()
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            if (requestId == listRequestId) _state.update { it.afterListFailure() }
-            return false
+            null
         }
+        if (requestId != listRequestId) return false
+        _state.update { if (installed == null) it.afterListFailure() else it.withVerifiedList(installed) }
+        moduleController.updateInstalledDriverCount(_state.value.installedDriverCount)
+        return installed != null
     }
 
     private fun launchNow(block: suspend () -> Unit) {

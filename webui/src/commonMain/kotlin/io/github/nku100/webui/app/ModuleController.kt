@@ -9,6 +9,7 @@ import io.github.nku100.webui.data.ModuleRepository
 import io.github.nku100.webui.data.PackageSettings
 import io.github.nku100.webui.data.withTargetPackageEnabled
 import io.github.nku100.webui.platform.RootEnvironment
+import io.github.nku100.webui.platform.RootImplementation
 import io.github.nku100.webui.ui.screen.settings.UpdateChannel
 import io.github.nku100.webui.ui.theme.ThemeMode
 import io.github.nku100.webui.ui.theme.normalizePageScale
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Immutable
 data class ModuleState(
@@ -57,6 +59,7 @@ class ModuleController(
     private val rootEnvironment: suspend () -> RootEnvironment,
     private val toast: (String) -> Unit,
     private val scope: CoroutineScope,
+    private val updateDescription: suspend (ModuleConfig?, Int?) -> Unit = { _, _ -> },
     private val notifyConflict: suspend () -> Unit = { toast("Configuration changed elsewhere. Review your changes and try again.") },
 ) {
     private val _state = MutableStateFlow(ModuleState())
@@ -96,11 +99,42 @@ class ModuleController(
                         loadError = errors.takeIf { it.isNotEmpty() }?.joinToString("\n"),
                     )
                 }
+                syncDescription()
             } catch (cancelled: CancellationException) {
                 _state.update { it.copy(isLoading = false, isRefreshing = false) }
                 throw cancelled
             } finally {
                 loadMutex.unlock()
+            }
+        }
+    }
+
+    // Config and the driver registry load independently. A failed lookup is distinct from a pending one.
+    private var driverCountReady = false
+    private var installedDriverCount: Int? = null
+
+    internal fun updateInstalledDriverCount(count: Int?) {
+        if (driverCountReady && count == installedDriverCount) return
+        driverCountReady = true
+        installedDriverCount = count
+        syncDescription(driversChanged = true)
+    }
+
+    private fun syncDescription(driversChanged: Boolean = false) {
+        // A slow root probe or another queued edit may have overtaken the original read.
+        // Take the confirmed state under the same lock as writes, never the optimistic preview.
+        launchNow {
+            configMutex.withLock {
+                val state = _state.value
+                val root = state.rootEnvironment ?: return@withLock
+                if (!root.available || root.implementation == RootImplementation.MAGISK) return@withLock
+                val config = state.config.takeIf { state.configReady }
+                if (config?.enabled == true && !driverCountReady) return@withLock
+                if (driversChanged && config?.enabled != true) return@withLock
+                // A manager without overrides must not prevent edits or turn a save into a failure.
+                withTimeoutOrNull(2_000) {
+                    loadPart { updateDescription(config, installedDriverCount) }
+                }
             }
         }
     }
@@ -130,7 +164,7 @@ class ModuleController(
         }
     }
 
-    internal suspend fun loadConfig(): String? = loadConfig { _state.value.rootEnvironment }
+    internal suspend fun loadConfig(): String? = loadConfig { _state.value.rootEnvironment }.also { syncDescription() }
 
     private suspend fun loadConfig(root: suspend () -> RootEnvironment?): String? = configMutex.withLock {
         val result = loadPart { configRepository.load() }
@@ -227,7 +261,7 @@ class ModuleController(
             if (reportFailure) toast("Cannot save changes until the configuration is loaded.")
             return false
         }
-        return configMutex.withLock {
+        val committed = configMutex.withLock {
             val state = _state.value
             if (!state.configReady) return@withLock false
             var confirmed = state.config
@@ -257,6 +291,8 @@ class ModuleController(
                 false
             }
         }
+        if (committed) syncDescription()
+        return committed
     }
 
     private fun publishConfig(config: ModuleConfig) {

@@ -44,6 +44,7 @@ sh scripts/test-native.sh
 模块 ZIP 的安装脚本可在主机验证：
 
 ```sh
+bash scripts/test-module-description.sh /absolute/module.zip
 sh scripts/test-module-install.sh /absolute/module.zip arm64 false
 sh scripts/test-module-install.sh /absolute/module.zip arm64 true
 sh scripts/test-module-install.sh /absolute/module.zip arm true

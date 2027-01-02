@@ -5,6 +5,12 @@
     <string name="tab_drivers">Drivers</string>
     <string name="tab_settings">Settings</string>
 
+    <!-- Manager module card -->
+    <string name="module_description">Load custom Vulkan drivers per app.</string>
+    <string name="module_description_enabled">Enabled, Targets: %1$d</string>
+    <string name="module_description_enabled_with_drivers">Enabled, Targets: %1$d, Installed drivers: %2$d</string>
+    <string name="module_description_error">Config error</string>
+
     <!-- HomePage -->
     <string name="status_enabled">Enabled</string>
     <string name="status_disabled">Disabled</string>
