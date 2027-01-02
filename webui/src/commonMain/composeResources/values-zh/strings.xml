@@ -5,6 +5,11 @@
     <string name="tab_drivers">驱动</string>
     <string name="tab_settings">设置</string>
 
+    <!-- Manager module card -->
+    <string name="module_description">为不同应用加载自定义 Vulkan 驱动。</string>
+    <string name="module_description_enabled">已启用，目标应用：%1$d</string>
+    <string name="module_description_error">配置读取失败</string>
+
     <!-- HomePage -->
     <string name="status_enabled">已启用</string>
     <string name="status_disabled">已停用</string>
