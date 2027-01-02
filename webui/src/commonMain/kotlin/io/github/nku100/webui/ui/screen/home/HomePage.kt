@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PauseCircleOutline
@@ -42,6 +40,7 @@ import io.github.nku100.webui.app.ModuleStatus
 import io.github.nku100.webui.generated.resources.*
 import io.github.nku100.webui.platform.DeviceInfo
 import io.github.nku100.webui.platform.openUrl
+import io.github.nku100.webui.ui.component.DriverIcons
 import io.github.nku100.webui.ui.util.glassListScroll
 import io.github.nku100.webui.ui.util.projectUrl
 import io.github.nku100.webui.ui.util.rememberDefaultBlurBackdrop
@@ -60,7 +59,6 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.BookCourseSchedule
 import top.yukonga.miuix.kmp.icon.symbol.Feedback2
 import top.yukonga.miuix.kmp.icon.symbol.PhoneBackupRestore
-import top.yukonga.miuix.kmp.icon.symbol.Processor
 import top.yukonga.miuix.kmp.icon.symbol.Tags
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
@@ -250,21 +248,21 @@ private fun DeviceCard(device: DeviceInfo) {
             }
             gpu.model?.let {
                 DeviceRow(
-                    MiuixIcons.Symbol.Processor.toImageVector(weight = SymbolWeights.Medium),
+                    DriverIcons.GpuModel,
                     stringResource(Res.string.gpu_model),
                     it,
                 )
             }
             gpu.driverVersion?.let {
                 DeviceRow(
-                    Icons.Outlined.Layers,
+                    DriverIcons.SystemDriver,
                     stringResource(Res.string.system_vulkan_driver_version),
                     it,
                 )
             }
             gpu.apiVersion?.let {
                 DeviceRow(
-                    Icons.Outlined.SportsEsports,
+                    DriverIcons.VulkanApi,
                     stringResource(Res.string.vulkan_api_version),
                     it,
                 )

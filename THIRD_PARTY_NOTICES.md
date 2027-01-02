@@ -46,6 +46,10 @@ Drivers imported by users are distributed separately under their respective term
 
 ### User interface
 
+- [Vulkan icon](https://github.com/KhronosGroup/Khronos-Site/blob/5a2606fd5970eaaca1854383da27bbd3b2c73ed3/src/img/safari-pinned-tab.svg)
+  · [MPL-2.0](LICENSES/MPL-2.0.txt). The home screen uses the SVG paths from
+  Khronos-Site, adapted for Compose. Vulkan® and the Vulkan logo are
+  [registered trademarks of The Khronos Group Inc.](https://www.khronos.org/legal/trademarks/)
 - [Multiplatform Markdown Renderer](https://github.com/mikepenz/multiplatform-markdown-renderer)
   · [Apache-2.0](LICENSES/Apache-2.0.txt). Markdown rendering in the offline reader and driver release notes.
 - [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)
