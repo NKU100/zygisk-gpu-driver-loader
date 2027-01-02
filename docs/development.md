@@ -28,7 +28,9 @@ ARM64 原生构建直接使用固定在 `NKU100/libadrenotools` 的修改版子�
 
 当前发布工作流上传模块 ZIP、更新元数据和更新日志，不包含独立配置 APK。模块不打包第三方 GPU 驱动。发布说明需提醒使用旧版独立配置 APK 的用户先更新 APK，再升级模块。
 
-模块身份定义在 `module.gradle.kts`。模块版本由 Git 标签和提交计数生成；`v*` 标签触发正式发布工作流，普通主干构建生成 `ci` 预发布。具体触发条件见 `.github/workflows/`。
+模块身份定义在 `module.gradle.kts`。版本号取自 Git 标签，版本代码为提交计数。推送 `v*` 标签会触发正式发布。仓库将 `RELEASE_AUTO_CHANGELOG` 设为 `false`，发布时请用附注标签写明更新内容，缺少说明时工作流会在构建前停止。
+
+推送到 `master` 后，工作流自动生成更新日志并发布 `ci-<versionCode>` 测试版。测试版通过 [GitHub Pages](https://nku100.github.io/zygisk-gpu-driver-loader/ci.json) 检查更新。旧的 `ci` 预发布仅供已安装旧测试版的用户迁移，请保留其标签和附件。
 
 ## 自动测试
 
