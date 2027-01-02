@@ -56,6 +56,7 @@ import io.github.nku100.webui.data.ModuleConfig
 import io.github.nku100.webui.data.sanitized
 import io.github.nku100.webui.generated.resources.*
 import io.github.nku100.webui.ui.component.AppStatusTag
+import io.github.nku100.webui.ui.component.DriverIcons
 import io.github.nku100.webui.ui.component.GlassMenuButton
 import io.github.nku100.webui.ui.component.OverlayBackHandler
 import io.github.nku100.webui.ui.util.dialogInsetsPadding
@@ -93,9 +94,7 @@ import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Download
-import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
-import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -533,7 +532,7 @@ internal fun DriverListItem(
         ) {
             DriverCardActionButton(
                 text = stringResource(Res.string.driver_apps_title),
-                icon = MiuixIcons.Symbol.Link.toImageVector(weight = SymbolWeights.Max),
+                icon = DriverIcons.SelectApps,
                 modifier = Modifier.testTag("driver-bind-apps-${driver.driverId}"),
                 onClick = onClickBind,
             )
