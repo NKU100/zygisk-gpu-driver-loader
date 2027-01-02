@@ -4,6 +4,7 @@ moddir=${0%/*}
 id=${moddir##*/}
 base=${moddir%/modules/*}
 config=$base/$id/config.json
+index=$base/$id/drivers/index.json
 
 # WebUI shells can omit the manager's bin directory even when service.sh has it.
 PATH="$PATH:$base/ksu/bin:$base/ap/bin"
@@ -33,6 +34,10 @@ key=missing
 if [ -e "$config" ]; then
   key=$(sha256sum <"$config") || exit 1
   key=${key%% *}
+fi
+if [ -e "$index" ]; then
+  digest=$(sha256sum <"$index") || exit 1
+  key=$key:${digest%% *}
 fi
 cached=$("$manager" module config get webui.description 2>/dev/null) || cached=
 case "${1:-}" in

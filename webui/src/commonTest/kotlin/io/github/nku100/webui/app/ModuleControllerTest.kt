@@ -64,8 +64,9 @@ class ModuleControllerTest {
         val controller = ModuleController(
             ConfigRepository(files), ModuleRepository(files),
             { RootEnvironment(true, RootImplementation.KERNEL_SU) }, {}, this,
-            updateDescription = { descriptions += it },
+            updateDescription = { config, _ -> descriptions += config },
         )
+        controller.updateInstalledDriverCount(0)
         controller.load()
         val original = ModuleConfig(targetPackages = listOf("a"))
         assertEquals(listOf<ModuleConfig?>(original), descriptions)
@@ -91,8 +92,9 @@ class ModuleControllerTest {
         val descriptions = mutableListOf<ModuleConfig?>()
         val controller = ModuleController(
             ConfigRepository(files), ModuleRepository(files), { environment }, {}, this,
-            updateDescription = { descriptions += it },
+            updateDescription = { config, _ -> descriptions += config },
         )
+        controller.updateInstalledDriverCount(0)
         controller.load()
         assertTrue(descriptions.isEmpty())
         environment = RootEnvironment(true, RootImplementation.APATCH)
@@ -115,8 +117,9 @@ class ModuleControllerTest {
         var attempts = 0
         val controller = ModuleController(
             repository, ModuleRepository(files), { RootEnvironment(true, RootImplementation.KERNEL_SU) },
-            toasts::add, this, updateDescription = { attempts++; error("unavailable") },
+            toasts::add, this, updateDescription = { _, _ -> attempts++; error("unavailable") },
         )
+        controller.updateInstalledDriverCount(0)
         controller.load()
         controller.setEnabled(false)
         assertEquals(2, attempts)

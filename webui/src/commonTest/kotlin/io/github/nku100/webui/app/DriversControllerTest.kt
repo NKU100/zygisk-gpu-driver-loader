@@ -87,6 +87,59 @@ class DriversControllerTest {
     )
 
     @Test
+    fun descriptionUsesVerifiedDriverCountsAcrossImportsFailuresAndDeletion() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val counts = mutableListOf<Pair<Int?, Int?>>()
+        val module = ModuleController(
+            ConfigRepository(files), ModuleRepository(files), { RootEnvironment(available = true) }, {}, this,
+            updateDescription = { config, drivers -> counts += config?.targetPackages?.size to drivers },
+        )
+        var records: List<DriverInfo>? = emptyList()
+        val drivers = DriversController(
+            moduleController = module,
+            scope = this,
+            listInstalled = { checkNotNull(records) },
+            deleteInstalled = { _, _ ->
+                records = emptyList()
+                DriverDeleteOutcome(DriverDeleteResult.DELETED)
+            },
+        )
+        module.load()
+        assertTrue(counts.isEmpty(), "Loading the index must not overwrite a valid count")
+        drivers.load()
+        module.toggleTargetPackage("app", true)
+        drivers.importDriverZip { _, _ ->
+            records = listOf(installed)
+            DriverImportResult.Accepted(installed)
+        }.join()
+        drivers.dismissDriverImport()
+        drivers.refreshDrivers().join()
+        records = null
+        drivers.refreshDrivers().join()
+        records = listOf(installed)
+        drivers.refreshDrivers().join()
+        drivers.deleteDriver(installed.driverId).join()
+        assertEquals(
+            listOf<Pair<Int?, Int?>>(0 to 0, 1 to 0, 1 to 1, 1 to null, 1 to 1, 1 to 0),
+            counts,
+        )
+    }
+
+    @Test
+    fun initialDriverReadFailureDoesNotImplyAnEmptyRegistry() = runTest {
+        val files = FakeFileStore(mutableMapOf(ModuleInfo.MODULE_PROP_PATH to moduleProp))
+        val counts = mutableListOf<Int?>()
+        val module = ModuleController(
+            ConfigRepository(files), ModuleRepository(files), { RootEnvironment(available = true) }, {}, this,
+            updateDescription = { _, drivers -> counts += drivers },
+        )
+        val drivers = DriversController(module, this, listInstalled = { error("unreadable index") })
+        drivers.load()
+        module.load()
+        assertEquals(listOf<Int?>(null), counts)
+    }
+
+    @Test
     fun selectedZipReservesImportBeforeCopyAndPublishesOnlyOnce() = runTest {
         val files = FakeFileStore()
         val controller = DriversController(

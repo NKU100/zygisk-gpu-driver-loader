@@ -67,6 +67,11 @@ if [ ! -s "$MODPATH/download-driver.sh" ] || grep -q '@MODULE_ID@' "$MODPATH/dow
     exit 1
 fi
 sh -n "$MODPATH/download-driver.sh"
+if [ ! -s "$MODPATH/description.sh" ] || ! grep -q 'description.sh' "$MODPATH/service.sh"; then
+    printf 'Missing installed module description helper or boot hook\n' >&2
+    exit 1
+fi
+sh -n "$MODPATH/description.sh"
 if [ "$test_arch:$test_has32bit" = arm64:false ]; then
     bash "$(dirname "$0")/test-driver-download.sh" "$MODPATH/download-driver.sh"
 fi

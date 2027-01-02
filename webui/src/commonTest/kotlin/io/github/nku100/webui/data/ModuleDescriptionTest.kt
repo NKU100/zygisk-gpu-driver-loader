@@ -12,19 +12,19 @@ class ModuleDescriptionTest {
     fun rendersTranslatedTextAsOneLiteralShellArgument() {
         assertEquals(
             "$script set '[✅已启用，目标应用：2] User'\\''s $(date) & Zygisk.'",
-            descriptionCommand("[✅已启用，目标应用：2] User's $(date) & Zygisk.", configError = false),
+            descriptionCommand("[✅已启用，目标应用：2] User's $(date) & Zygisk.", temporaryOnly = false),
         )
     }
 
     @Test
     fun readErrorsUseOnlyTheTemporaryOverride() {
-        assertEquals("$script error 'Read error'", descriptionCommand("Read error", configError = true))
+        assertEquals("$script error 'Read error'", descriptionCommand("Read error", temporaryOnly = true))
     }
 
     @Test
     fun rejectsEmptyAndMultilineDescriptions() {
         for (text in listOf("", " ", "A\rB", "A\nB", "A\u0000B")) {
-            assertFailsWith<IllegalArgumentException> { descriptionCommand(text, configError = false) }
+            assertFailsWith<IllegalArgumentException> { descriptionCommand(text, temporaryOnly = false) }
         }
     }
 }

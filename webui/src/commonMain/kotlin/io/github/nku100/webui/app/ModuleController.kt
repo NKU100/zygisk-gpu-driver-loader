@@ -59,7 +59,7 @@ class ModuleController(
     private val rootEnvironment: suspend () -> RootEnvironment,
     private val toast: (String) -> Unit,
     private val scope: CoroutineScope,
-    private val updateDescription: suspend (ModuleConfig?) -> Unit = {},
+    private val updateDescription: suspend (ModuleConfig?, Int?) -> Unit = { _, _ -> },
     private val notifyConflict: suspend () -> Unit = { toast("Configuration changed elsewhere. Review your changes and try again.") },
 ) {
     private val _state = MutableStateFlow(ModuleState())
@@ -109,7 +109,18 @@ class ModuleController(
         }
     }
 
-    private fun syncDescription() {
+    // Config and the driver registry load independently. A failed lookup is distinct from a pending one.
+    private var driverCountReady = false
+    private var installedDriverCount: Int? = null
+
+    internal fun updateInstalledDriverCount(count: Int?) {
+        if (driverCountReady && count == installedDriverCount) return
+        driverCountReady = true
+        installedDriverCount = count
+        syncDescription(driversChanged = true)
+    }
+
+    private fun syncDescription(driversChanged: Boolean = false) {
         // A slow root probe or another queued edit may have overtaken the original read.
         // Take the confirmed state under the same lock as writes, never the optimistic preview.
         launchNow {
@@ -117,9 +128,12 @@ class ModuleController(
                 val state = _state.value
                 val root = state.rootEnvironment ?: return@withLock
                 if (!root.available || root.implementation == RootImplementation.MAGISK) return@withLock
+                val config = state.config.takeIf { state.configReady }
+                if (config?.enabled == true && !driverCountReady) return@withLock
+                if (driversChanged && config?.enabled != true) return@withLock
                 // A manager without overrides must not prevent edits or turn a save into a failure.
                 withTimeoutOrNull(2_000) {
-                    loadPart { updateDescription(state.config.takeIf { state.configReady }) }
+                    loadPart { updateDescription(config, installedDriverCount) }
                 }
             }
         }
@@ -150,7 +164,7 @@ class ModuleController(
         }
     }
 
-    internal suspend fun loadConfig(): String? = loadConfig { _state.value.rootEnvironment }
+    internal suspend fun loadConfig(): String? = loadConfig { _state.value.rootEnvironment }.also { syncDescription() }
 
     private suspend fun loadConfig(root: suspend () -> RootEnvironment?): String? = configMutex.withLock {
         val result = loadPart { configRepository.load() }

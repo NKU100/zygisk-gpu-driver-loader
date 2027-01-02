@@ -69,13 +69,13 @@ for manager in ksud apd; do
   rm "$root/$id/config.json" "$root/webui.description"
   sh "$mod/service.sh"
   test ! -e "$root/override.description"
-  sh "$mod/description.sh" set '[✅Enabled, Targets: 0] A sample module for Zygisk.'
+  sh "$mod/description.sh" set '[✅Enabled, Targets: 0, Installed drivers: 0] Load custom Vulkan drivers per app.'
   test -s "$root/override.description"
   : >"$root/writes"
-  sh "$mod/description.sh" set '[✅Enabled, Targets: 0] A sample module for Zygisk.'
+  sh "$mod/description.sh" set '[✅Enabled, Targets: 0, Installed drivers: 0] Load custom Vulkan drivers per app.'
   test ! -s "$root/writes" || { echo 'FAIL: reopening unchanged WebUI rewrote the manager description'; exit 1; }
 
-  translated='[✅已启用，目标应用：0] Zygisk 示例模块。'
+  translated='[✅已启用，目标应用：0，已安装驱动：0] 为不同应用加载自定义 Vulkan 驱动。'
   sh "$mod/description.sh" set "$translated"
   test "$(cat "$root/override.description")" = "$translated"
   : >"$root/writes"
@@ -88,7 +88,22 @@ for manager in ksud apd; do
   sh "$mod/description.sh" error '读取失败'
   sh "$mod/description.sh" set "$translated"
   test "$(cat "$root/override.description")" = "$translated"
-  rm "$bin/$manager" "$root/override.description" "$root/webui.description"
+  # A driver can be imported or deleted without touching config.json.
+  mkdir -p "$root/$id/drivers"
+  index="$root/$id/drivers/index.json"
+  printf '%s' '[]' >"$index"
+  rm "$root/override.description"
+  sh "$mod/service.sh"
+  test ! -e "$root/override.description" || { echo "FAIL: new index restored a stale count"; exit 1; }
+  sh "$mod/description.sh" set "$translated"
+  rm "$root/override.description"
+  sh "$mod/service.sh"
+  test "$(cat "$root/override.description")" = "$translated"
+  rm "$root/override.description"
+  printf '%s' '[{}]' >"$index"
+  sh "$mod/service.sh"
+  test ! -e "$root/override.description" || { echo "FAIL: changed index restored a stale count"; exit 1; }
+  rm "$index" "$bin/$manager" "$root/webui.description"
   echo "PASS: $manager temporary override and boot validation"
 done
 sh "$mod/description.sh" set "$summary"
